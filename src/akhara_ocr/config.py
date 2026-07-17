@@ -15,6 +15,36 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class ChatGPTLabels:
+    BASE_URL: str = "https://chatgpt.com/"
+
+    # Composer / send
+    # Prompt textbox is the reliable "we're past any interstitial" signal;
+    # STAY_LOGGED_OUT_TEXT is what we click to get there if a signup
+    # popup blocks it first.
+    STAY_LOGGED_OUT_TEXT: str = "Stay logged out"
+
+    PROMPT_TEXTBOX: str = "#prompt-textarea"
+    SEND_BUTTON: str = "button[data-testid='send-button']"
+    STOP_BUTTON: str = "button[data-testid='stop-button']"
+
+    # Assistant response container - the last one after a turn finishes.
+    ASSISTANT_MESSAGE: str = "[data-message-author-role='assistant']"
+
+    # Copy icon on each individual fenced code block's header (Markdown
+    # block and JSON block each have their own). No data-testid on the
+    # live site - matched by its aria-label instead.
+    CODE_BLOCK_COPY_BUTTON: str = "button[aria-label='Copy']"
+
+    # Turn-level "Copy response" button, below the whole message (NOT
+    # inside the message container - it's a sibling). Kept as a fallback.
+    COPY_RESPONSE_BUTTON: str = "button[data-testid='copy-turn-action-button']"
+
+
+CHATGPT_LABELS = ChatGPTLabels()
+
+
+@dataclass(frozen=True)
 class Labels:
     BASE_URL: str = "https://akhara.online/"
 
@@ -87,6 +117,13 @@ class Settings:
     # be long enough for server-side OCR to actually finish.
     post_select_wait_ms: int = _env_int("AKHARA_POST_SELECT_WAIT_MS", 15_000)
     output_dir: str = os.getenv("AKHARA_OUTPUT_DIR", "ocr_results")
+
+    # -- ChatGPT step --------------------------------------------------
+    # Fresh incognito-style context each run (like the OCR client) - no
+    # login needed, chatgpt.com allows logged-out chat.
+    prompt_file: str = os.getenv("CHATGPT_PROMPT_FILE", "prompts/prompt-chatgpt.md")
+    chatgpt_response_timeout_ms: int = _env_int("CHATGPT_RESPONSE_TIMEOUT_MS", 120_000)
+    chatgpt_navigation_timeout_ms: int = _env_int("CHATGPT_NAVIGATION_TIMEOUT_MS", 30_000)
 
 
 SETTINGS = Settings()

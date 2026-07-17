@@ -3,13 +3,15 @@ Command-line interface.
 
 Examples
 --------
-Scan one or more images and print the results to stdout:
+Scan images with akhara OCR only (original behavior), print + save .txt:
 
     akhara-ocr photo1.jpg photo2.png
 
-Scan a whole folder and save each result as a .txt file:
+Full pipeline - OCR an image, then feed the result through the ChatGPT
+prompt at prompts/prompt-chatgpt.md, and save the converted Markdown+JSON:
 
-    akhara-ocr --glob "photos/*.jpg" --output-dir results/
+    akhara-ocr photo.jpg --to-chatgpt
+    akhara-ocr --glob "photos/*.jpg" --to-chatgpt --output-dir results/
 
 Run with a visible browser window (useful for debugging selectors):
 
@@ -21,11 +23,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import glob
+import json
 import logging
 import sys
 from pathlib import Path
 
 from .automation import AkharaOCRClient, AkharaOCRError
+from .chatgpt import ChatGPTClient, ChatGPTError
 from .config import SETTINGS
 
 logger = logging.getLogger("akhara_ocr")
@@ -34,19 +38,20 @@ logger = logging.getLogger("akhara_ocr")
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="akhara-ocr",
-        description="Automate OCR scanning of images via akhara.online (guest mode).",
+        description="Automate OCR scanning of images via akhara.online (guest mode), "
+        "optionally chained into ChatGPT for structured Markdown+JSON output.",
     )
     parser.add_argument("images", nargs="*", help="Path(s) to image file(s) to OCR.")
     parser.add_argument("--glob", dest="glob_pattern", help="Glob pattern, e.g. 'photos/*.jpg'.")
     parser.add_argument(
         "--output-dir",
         default=SETTINGS.output_dir,
-        help=f"Directory to save one .txt file per image (default: {SETTINGS.output_dir}).",
+        help=f"Directory to save output file(s) (default: {SETTINGS.output_dir}).",
     )
     parser.add_argument(
-        "--no-save", action="store_true", help="Print only, don't write .txt files."
+        "--no-save", action="store_true", help="Print only, don't write output files."
     )
-    parser.add_argument("--headed", action="store_true", help="Show the browser window.")
+    parser.add_argument("--headed", action="store_true", help="Show the browser window(s).")
     parser.add_argument(
         "--slow-mo", type=int, default=SETTINGS.slow_mo_ms, help="Slow down each action (ms)."
     )
@@ -61,6 +66,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=int,
         default=SETTINGS.navigation_timeout_ms,
         help=f"Max ms to wait for page navigation (default: {SETTINGS.navigation_timeout_ms}).",
+    )
+    parser.add_argument(
+        "--to-chatgpt",
+        action="store_true",
+        help="After OCR, paste the result into ChatGPT (logged-out, incognito-style) "
+        "using the prompt file and save its Markdown+JSON reply instead of the raw "
+        "OCR text.",
+    )
+    parser.add_argument(
+        "--prompt-file",
+        default=SETTINGS.prompt_file,
+        help=f"Prompt file to prepend before the OCR text (default: {SETTINGS.prompt_file}).",
+    )
+    parser.add_argument(
+        "--chatgpt-timeout",
+        type=int,
+        default=SETTINGS.chatgpt_response_timeout_ms,
+        help=f"Max ms to wait for a ChatGPT reply (default: {SETTINGS.chatgpt_response_timeout_ms}).",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
     return parser
@@ -88,11 +111,28 @@ def collect_image_paths(args: argparse.Namespace) -> list[Path]:
     return [p for p in unique_paths if p.exists()]
 
 
+def load_prompt(prompt_file: str) -> str:
+    path = Path(prompt_file)
+    if not path.exists():
+        raise AkharaOCRError(
+            f"Prompt file not found: {path}. Pass --prompt-file to point at the right path."
+        )
+    return path.read_text(encoding="utf-8")
+
+
 async def run(args: argparse.Namespace) -> int:
     image_paths = collect_image_paths(args)
     if not image_paths:
         logger.error("No valid image paths given. Pass images as arguments or use --glob.")
         return 1
+
+    prompt_text = None
+    if args.to_chatgpt:
+        try:
+            prompt_text = load_prompt(args.prompt_file)
+        except AkharaOCRError as e:
+            logger.error(str(e))
+            return 1
 
     output_dir = None
     if not args.no_save:
@@ -100,28 +140,84 @@ async def run(args: argparse.Namespace) -> int:
         output_dir.mkdir(parents=True, exist_ok=True)
 
     exit_code = 0
+
     async with AkharaOCRClient(
         headless=not args.headed,
         ocr_timeout_ms=args.timeout,
         slow_mo_ms=args.slow_mo,
         navigation_timeout_ms=args.nav_timeout,
-    ) as client:
-        for i, path in enumerate(image_paths, start=1):
-            logger.info("[%d/%d] Processing %s", i, len(image_paths), path.name)
-            try:
-                text = await client.scan_image(path)
-            except AkharaOCRError as e:
-                logger.error("Failed on %s: %s", path.name, e)
-                exit_code = 1
-                continue
+    ) as ocr_client:
+        # Don't open the ChatGPT tab until the first OCR result is actually
+        # in hand - starting it eagerly meant it sat open (and, worse,
+        # could start being interacted with) before OCR had even run.
+        chatgpt_client: ChatGPTClient | None = None
 
-            print(f"\n===== {path.name} =====")
-            print(text)
+        try:
+            for i, path in enumerate(image_paths, start=1):
+                logger.info("[%d/%d] Processing %s", i, len(image_paths), path.name)
+                try:
+                    ocr_text = await ocr_client.scan_image(path)
+                except AkharaOCRError as e:
+                    logger.error("OCR failed on %s: %s", path.name, e)
+                    exit_code = 1
+                    continue
 
-            if output_dir is not None:
-                out_file = output_dir / (path.stem + ".txt")
-                out_file.write_text(text, encoding="utf-8")
-                logger.info("Saved -> %s", out_file)
+                if output_dir is not None:
+                    ocr_file = output_dir / (path.stem + ".txt")
+                    ocr_file.write_text(ocr_text, encoding="utf-8")
+                    logger.info("Saved OCR result -> %s", ocr_file)
+
+                if not args.to_chatgpt:
+                    print(f"\n===== {path.name} =====")
+                    print(ocr_text)
+                    continue
+
+                if chatgpt_client is None:
+                    chatgpt_client = ChatGPTClient(
+                        headless=not args.headed,
+                        response_timeout_ms=args.chatgpt_timeout,
+                        slow_mo_ms=args.slow_mo,
+                    )
+                    await chatgpt_client.start()
+                try:
+                    result = await chatgpt_client.ask(prompt_text, ocr_text)
+                except ChatGPTError as e:
+                    logger.error("ChatGPT step failed on %s: %s", path.name, e)
+                    exit_code = 1
+                    continue
+
+                markdown_text = result["markdown"]
+                json_text = result["json"]
+
+                # Validate the JSON block before saving it - if the model's
+                # copy came back malformed, better to surface that now with
+                # a clear error than silently write broken JSON to disk.
+                try:
+                    json.loads(json_text)
+                except json.JSONDecodeError as e:
+                    logger.error(
+                        "ChatGPT's JSON block for %s did not parse (%s) - saving it "
+                        "anyway for inspection, but check it by hand.",
+                        path.name,
+                        e,
+                    )
+                    exit_code = 1
+
+                print(f"\n===== {path.name} =====")
+                print(markdown_text)
+                print(json_text)
+
+                if output_dir is not None:
+                    md_file = output_dir / (path.stem + ".md")
+                    md_file.write_text(markdown_text, encoding="utf-8")
+                    logger.info("Saved markdown -> %s", md_file)
+
+                    json_file = output_dir / (path.stem + ".json")
+                    json_file.write_text(json_text, encoding="utf-8")
+                    logger.info("Saved json -> %s", json_file)
+        finally:
+            if chatgpt_client is not None:
+                await chatgpt_client.close()
 
     return exit_code
 

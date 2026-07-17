@@ -1,0 +1,256 @@
+"""
+Automation for pasting an OCR result into ChatGPT's web UI and getting the
+converted Markdown+JSON back.
+
+Like AkharaOCRClient, this uses a fresh, cookie-less browser context every
+run (equivalent to incognito) - chatgpt.com allows sending messages while
+logged out, so no persistent profile or login step is needed.
+
+Tradeoff worth knowing: logged-out chat has a lower message-length/rate
+limit and no memory across runs. If you hit throttling on long OCR text or
+big batches, that's the signal to switch to an authenticated session
+instead.
+
+IMPORTANT - selector fragility: the CSS selectors in `CHATGPT_LABELS`
+(config.py) are based on ChatGPT's web UI `data-testid` attributes as of
+this writing. OpenAI changes this UI relatively often and I can't verify
+these against the live site from here - if `ask()` or `get_last_response()`
+start failing, re-inspect chatgpt.com with `--headed` and update
+`CHATGPT_LABELS` accordingly (same pattern as akhara_ocr/config.py's
+`LABELS`).
+"""
+
+from __future__ import annotations
+
+import logging
+
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Page,
+    Playwright,
+    async_playwright,
+)
+from playwright.async_api import (
+    TimeoutError as PlaywrightTimeoutError,
+)
+
+from .config import CHATGPT_LABELS, SETTINGS
+
+logger = logging.getLogger("akhara_ocr.chatgpt")
+
+
+class ChatGPTError(RuntimeError):
+    """Raised when a step of the ChatGPT automation fails in a way callers should see."""
+
+
+class ChatGPTClient:
+    """
+    Drives chatgpt.com through a persistent browser profile.
+
+    Typical usage:
+
+        async with ChatGPTClient() as client:
+            reply = await client.ask(prompt_text, ocr_text)
+            print(reply)
+    """
+
+    def __init__(
+        self,
+        headless: bool = True,
+        navigation_timeout_ms: int = SETTINGS.chatgpt_navigation_timeout_ms,
+        response_timeout_ms: int = SETTINGS.chatgpt_response_timeout_ms,
+        slow_mo_ms: int = SETTINGS.slow_mo_ms,
+    ) -> None:
+        self.headless = headless
+        self.navigation_timeout_ms = navigation_timeout_ms
+        self.response_timeout_ms = response_timeout_ms
+        self.slow_mo_ms = slow_mo_ms
+
+        self._playwright: Playwright | None = None
+        self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
+        self._page: Page | None = None
+        self._ready = False
+
+    # -- context manager ---------------------------------------------------
+
+    async def __aenter__(self) -> ChatGPTClient:
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
+    # -- lifecycle -----------------------------------------------------------
+
+    async def start(self) -> None:
+        """Launch a fresh, cookie-less browser context and open chatgpt.com."""
+        logger.info("Launching browser for ChatGPT (headless=%s)", self.headless)
+        self._playwright = await async_playwright().start()
+        self._browser = await self._playwright.chromium.launch(
+            headless=self.headless, slow_mo=self.slow_mo_ms
+        )
+        # Fresh context = no cookies/local storage, equivalent to incognito.
+        # chatgpt.com allows sending messages while logged out, so no login
+        # step is needed - just a lower message-length/rate limit than an
+        # authenticated session.
+        self._context = await self._browser.new_context()
+        # Reading the response back off the clipboard (via the site's own
+        # Copy button) requires clipboard access.
+        await self._context.grant_permissions(
+            ["clipboard-read", "clipboard-write"],
+            origin=CHATGPT_LABELS.BASE_URL.rstrip("/"),
+        )
+        self._page = await self._context.new_page()
+        self._page.set_default_timeout(self.navigation_timeout_ms)
+
+        await self._page.goto(
+            CHATGPT_LABELS.BASE_URL,
+            wait_until="domcontentloaded",
+            timeout=self.navigation_timeout_ms,
+        )
+
+        # A fresh/incognito session gets a sign-up interstitial in front of
+        # the chat box - manually you'd click "Stay logged out" to get past
+        # it. It doesn't always appear (varies by load), so don't hard-fail
+        # if it's missing; just proceed to waiting on the textbox either way.
+        try:
+            await self._page.click(
+                f"text={CHATGPT_LABELS.STAY_LOGGED_OUT_TEXT}", timeout=5_000
+            )
+            logger.info("Clicked 'Stay logged out'")
+        except PlaywrightTimeoutError:
+            logger.info("No 'Stay logged out' interstitial appeared - continuing")
+
+        try:
+            await self._page.wait_for_selector(
+                CHATGPT_LABELS.PROMPT_TEXTBOX, timeout=self.navigation_timeout_ms
+            )
+        except PlaywrightTimeoutError as e:
+            raise ChatGPTError(
+                "Prompt textbox never appeared after loading chatgpt.com - the "
+                "logged-out flow may have changed, or this session got routed to "
+                "a login wall. Try --headed to see what's actually on screen."
+            ) from e
+
+        self._ready = True
+
+    async def close(self) -> None:
+        """Tear down the browser cleanly."""
+        if self._context:
+            await self._context.close()
+        if self._browser:
+            await self._browser.close()
+        if self._playwright:
+            await self._playwright.stop()
+        self._ready = False
+        logger.info("ChatGPT browser closed")
+
+    # -- core actions ----------------------------------------------------
+
+    async def ask(self, prompt: str, ocr_text: str) -> dict[str, str]:
+        """
+        Start a new chat, send `prompt` + `ocr_text` as one message, wait for
+        the reply to finish streaming, and return its two code blocks as
+        {"markdown": ..., "json": ...} (unfenced - just the raw content of
+        each block).
+        """
+        if not self._ready or self._page is None:
+            raise ChatGPTError("Client not started - use 'async with ChatGPTClient() as c'")
+
+        page = self._page
+
+        # Fresh chat each call, so prior turns in this session don't bleed
+        # into context for the next document.
+        await page.goto(
+            CHATGPT_LABELS.BASE_URL,
+            wait_until="domcontentloaded",
+            timeout=self.navigation_timeout_ms,
+        )
+
+        message = f"{prompt}\n\n---\n\nOCR text:\n\n{ocr_text}"
+
+        try:
+            textbox = page.locator(CHATGPT_LABELS.PROMPT_TEXTBOX)
+            await textbox.wait_for(state="visible", timeout=self.navigation_timeout_ms)
+            await textbox.click()
+            # fill() is instant and avoids per-character key events choking
+            # on a very long pasted OCR block.
+            await textbox.fill(message)
+            await page.click(CHATGPT_LABELS.SEND_BUTTON)
+        except PlaywrightTimeoutError as e:
+            raise ChatGPTError(f"Could not send message to ChatGPT: {e}") from e
+
+        # The stop button is present while a response is streaming and
+        # disappears once it's done - a more reliable "are we finished"
+        # signal than polling text length, which can look done mid-stream.
+        try:
+            await page.wait_for_selector(
+                CHATGPT_LABELS.STOP_BUTTON, state="visible", timeout=self.navigation_timeout_ms
+            )
+            await page.wait_for_selector(
+                CHATGPT_LABELS.STOP_BUTTON, state="hidden", timeout=self.response_timeout_ms
+            )
+        except PlaywrightTimeoutError as e:
+            raise ChatGPTError(
+                f"ChatGPT response did not finish within {self.response_timeout_ms}ms: {e}"
+            ) from e
+
+        return await self.get_last_response()
+
+    async def get_last_response(self) -> dict[str, str]:
+        """
+        Read back the last response by copying its code blocks individually
+        (one click per block's own Copy icon). Returns
+        {"markdown": ..., "json": ...} - matches prompt-chatgpt.md's
+        "exactly two fenced code blocks: Markdown, then JSON" contract, and
+        is more reliable than the turn-level "Copy response" button since it
+        grabs each block's raw content directly rather than a flattened
+        copy of the whole message.
+
+        Raises ChatGPTError if the response doesn't contain exactly two
+        code blocks, since prompt-chatgpt.md always expects Markdown then
+        JSON in that order - anything else means the model didn't follow
+        the format and the caller should know rather than silently getting
+        a wrong or missing file.
+        """
+        if self._page is None:
+            raise ChatGPTError("Client not started")
+        page = self._page
+
+        last_message = page.locator(CHATGPT_LABELS.ASSISTANT_MESSAGE).last
+        await last_message.hover()
+
+        code_block_copy_buttons = last_message.locator(CHATGPT_LABELS.CODE_BLOCK_COPY_BUTTON)
+        block_count = await code_block_copy_buttons.count()
+        if block_count != 2:
+            raise ChatGPTError(
+                f"Expected exactly 2 code blocks (Markdown, then JSON) in ChatGPT's "
+                f"response, found {block_count}. The model may not have followed "
+                f"prompts/prompt-chatgpt.md's output format."
+            )
+
+        blocks: list[str] = []
+        for i in range(block_count):
+            button = code_block_copy_buttons.nth(i)
+            await button.scroll_into_view_if_needed()
+            try:
+                await button.click(timeout=self.navigation_timeout_ms)
+            except PlaywrightTimeoutError as e:
+                raise ChatGPTError(f"Could not click copy button on code block {i + 1}: {e}") from e
+
+            try:
+                block_text = await page.evaluate("() => navigator.clipboard.readText()")
+            except Exception as e:
+                raise ChatGPTError(f"Could not read clipboard for code block {i + 1}: {e}") from e
+
+            blocks.append(block_text)
+
+        markdown_text, json_text = blocks
+        logger.info(
+            "Copied ChatGPT response: %d chars markdown, %d chars json",
+            len(markdown_text),
+            len(json_text),
+        )
+        return {"markdown": markdown_text, "json": json_text}
