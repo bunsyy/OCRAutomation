@@ -52,11 +52,17 @@ class AkharaOCRClient:
         default_timeout_ms: int = SETTINGS.default_timeout_ms,
         ocr_timeout_ms: int = SETTINGS.ocr_timeout_ms,
         slow_mo_ms: int = SETTINGS.slow_mo_ms,
+        navigation_timeout_ms: int = SETTINGS.navigation_timeout_ms,
+        modal_settle_ms: int = SETTINGS.modal_settle_ms,
+        post_select_wait_ms: int = SETTINGS.post_select_wait_ms,
     ) -> None:
         self.headless = headless
         self.default_timeout_ms = default_timeout_ms
         self.ocr_timeout_ms = ocr_timeout_ms
         self.slow_mo_ms = slow_mo_ms
+        self.navigation_timeout_ms = navigation_timeout_ms
+        self.modal_settle_ms = modal_settle_ms
+        self.post_select_wait_ms = post_select_wait_ms
 
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
@@ -84,6 +90,14 @@ class AkharaOCRClient:
         )
         # Fresh context = no cookies/local storage, equivalent to incognito.
         self._context = await self._browser.new_context()
+        # Reading the "Copy OCR text" button's output back requires clipboard
+        # access. Grant it up front for the site's origin so the later
+        # navigator.clipboard.readText() call doesn't hit a permission
+        # prompt (which headless Chromium can't answer anyway).
+        await self._context.grant_permissions(
+            ["clipboard-read", "clipboard-write"],
+            origin=LABELS.BASE_URL.rstrip("/"),
+        )
         self._page = await self._context.new_page()
         self._page.set_default_timeout(self.default_timeout_ms)
 
@@ -106,13 +120,21 @@ class AkharaOCRClient:
         page = self._page
 
         logger.info("Navigating to %s", LABELS.BASE_URL)
-        await page.goto(LABELS.BASE_URL, wait_until="networkidle")
+        # "networkidle" waits for a stretch of zero network activity, which
+        # many sites (analytics beacons, polling, websockets) never fully
+        # reach - causing spurious timeouts even once the page is usable.
+        # "domcontentloaded" + waiting for a real element is more reliable.
+        await page.goto(
+            LABELS.BASE_URL,
+            wait_until="domcontentloaded",
+            timeout=self.navigation_timeout_ms,
+        )
 
         # If the guest button is present, click it. If the site remembers a
         # prior session it may skip straight past the login screen, so we
         # don't hard-fail if it's missing.
         try:
-            await page.click(f"text={LABELS.CONTINUE_AS_GUEST}", timeout=5000)
+            await page.click(f"text={LABELS.CONTINUE_AS_GUEST}", timeout=self.navigation_timeout_ms)
             logger.info("Clicked 'continue as guest'")
         except PlaywrightTimeoutError:
             logger.info("Guest button not found - assuming already past login")
@@ -128,7 +150,13 @@ class AkharaOCRClient:
         """
         Upload a single image and return the OCR'd text.
 
-        Raises AkharaOCRError if the upload or OCR step fails or times out.
+        Rather than polling the textarea for a value, this waits a fixed
+        `post_select_wait_ms` after the photo is selected, then clicks the
+        site's own "Copy OCR text" button and reads the result back off the
+        system clipboard.
+
+        Raises AkharaOCRError if the upload, copy, or clipboard-read step
+        fails or times out.
         """
         if not self._ready or self._page is None:
             raise AkharaOCRError("Client not started - use 'async with AkharaOCRClient() as c'")
@@ -148,29 +176,50 @@ class AkharaOCRClient:
         await page.click(f"text={LABELS.START_SCAN_BUTTON}")
 
         try:
+            # The source-choice modal slides up via a CSS transform. Playwright's
+            # actionability check can consider an element "stable" after two
+            # frames with the same bounding box - but a transform-animated
+            # element can report the same box mid-animation (transform doesn't
+            # affect layout), so it may click too early and miss the button or
+            # hit the backdrop instead. Explicitly wait for visibility, then
+            # give the slide animation a short buffer to actually finish.
+            source_image = page.get_by_text(LABELS.SOURCE_IMAGE, exact=True).first
+            await source_image.wait_for(state="visible", timeout=self.default_timeout_ms)
+            await page.wait_for_timeout(self.modal_settle_ms)
+
             async with page.expect_file_chooser(timeout=self.default_timeout_ms) as fc_info:
-                await page.click(f"text={LABELS.SOURCE_IMAGE}")
+                await source_image.click()
             file_chooser = await fc_info.value
             await file_chooser.set_files(str(image_path))
         except PlaywrightTimeoutError as e:
             raise AkharaOCRError(f"Could not open file chooser for {image_path.name}: {e}") from e
 
+        # After selecting the photo, give the server-side OCR a fixed window
+        # to finish before we try to copy the result. This is simpler than
+        # polling the textarea, at the cost of always waiting the full
+        # window even if OCR finishes sooner. Bump AKHARA_POST_SELECT_WAIT_MS
+        # if you see empty/stale copies on larger images.
+        logger.info("Waiting %dms for OCR to settle", self.post_select_wait_ms)
+        await page.wait_for_timeout(self.post_select_wait_ms)
+
         try:
-            await page.wait_for_function(
-                """(sel) => {
-                    const el = document.querySelector(sel);
-                    return el && el.value && el.value.trim().length > 0;
-                }""",
-                arg=LABELS.TEXTAREA,
-                timeout=self.ocr_timeout_ms,
-            )
+            await page.click(f"text={LABELS.COPY_BUTTON}", timeout=self.default_timeout_ms)
         except PlaywrightTimeoutError as e:
             raise AkharaOCRError(
-                f"OCR did not complete within {self.ocr_timeout_ms}ms for {image_path.name}"
+                f"Copy button never appeared for {image_path.name} "
+                f"- OCR may not have finished within {self.post_select_wait_ms}ms"
             ) from e
 
-        text = await page.eval_on_selector(LABELS.TEXTAREA, "el => el.value")
-        logger.info("Got %d characters of OCR text for %s", len(text), image_path.name)
+        try:
+            text = await page.evaluate("() => navigator.clipboard.readText()")
+        except Exception as e:
+            raise AkharaOCRError(
+                f"Could not read clipboard after copying result for {image_path.name}: {e}"
+            ) from e
+
+        logger.info(
+            "Got %d characters of OCR text for %s (via clipboard)", len(text), image_path.name
+        )
         return text
 
     async def scan_many(self, image_paths: list[str | Path]) -> dict[str, str]:

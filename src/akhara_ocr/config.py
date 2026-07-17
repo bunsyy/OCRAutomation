@@ -73,8 +73,19 @@ class Settings:
 
     headless: bool = _env_bool("AKHARA_HEADLESS", True)
     default_timeout_ms: int = _env_int("AKHARA_DEFAULT_TIMEOUT_MS", 15_000)
+    # Page loads (especially first load / cold start) can be slower than
+    # ordinary in-page clicks, so this gets its own, longer default.
+    navigation_timeout_ms: int = _env_int("AKHARA_NAVIGATION_TIMEOUT_MS", 30_000)
     ocr_timeout_ms: int = _env_int("AKHARA_OCR_TIMEOUT_MS", 90_000)
     slow_mo_ms: int = _env_int("AKHARA_SLOW_MO_MS", 0)
+    # Buffer to let CSS slide/fade transitions (e.g. the source-choice modal)
+    # actually finish before clicking, since transform-based animations can
+    # fool Playwright's "stable bounding box" actionability check.
+    modal_settle_ms: int = _env_int("AKHARA_MODAL_SETTLE_MS", 400)
+    # Fixed wait after the photo is selected, before we click "Copy OCR
+    # text". We no longer poll the textarea for a value, so this needs to
+    # be long enough for server-side OCR to actually finish.
+    post_select_wait_ms: int = _env_int("AKHARA_POST_SELECT_WAIT_MS", 15_000)
     output_dir: str = os.getenv("AKHARA_OUTPUT_DIR", "ocr_results")
 
 

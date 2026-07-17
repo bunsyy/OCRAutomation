@@ -56,6 +56,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=SETTINGS.ocr_timeout_ms,
         help=f"Max ms to wait for OCR per image (default: {SETTINGS.ocr_timeout_ms}).",
     )
+    parser.add_argument(
+        "--nav-timeout",
+        type=int,
+        default=SETTINGS.navigation_timeout_ms,
+        help=f"Max ms to wait for page navigation (default: {SETTINGS.navigation_timeout_ms}).",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
     return parser
 
@@ -98,6 +104,7 @@ async def run(args: argparse.Namespace) -> int:
         headless=not args.headed,
         ocr_timeout_ms=args.timeout,
         slow_mo_ms=args.slow_mo,
+        navigation_timeout_ms=args.nav_timeout,
     ) as client:
         for i, path in enumerate(image_paths, start=1):
             logger.info("[%d/%d] Processing %s", i, len(image_paths), path.name)
