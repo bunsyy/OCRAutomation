@@ -11,7 +11,7 @@ changes, this is the only file that should need editing.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -25,8 +25,8 @@ class ChatGPTLabels:
     STAY_LOGGED_OUT_TEXT: str = "Stay logged out"
 
     PROMPT_TEXTBOX: str = "#prompt-textarea"
-    SEND_BUTTON: str = "button[data-testid='send-button']"
-    STOP_BUTTON: str = "button[data-testid='stop-button']"
+    SEND_BUTTON: str = "button[data-testid='send-button'], button[data-composer-submit], button[aria-label='Send message']"
+    STOP_BUTTON: str = "button[data-testid='stop-button'], button[aria-label='Stop generating']"
 
     # Assistant response container - the last one after a turn finishes.
     ASSISTANT_MESSAGE: str = "[data-message-author-role='assistant']"
@@ -41,7 +41,7 @@ class ChatGPTLabels:
     COPY_RESPONSE_BUTTON: str = "button[data-testid='copy-turn-action-button']"
 
 
-CHATGPT_LABELS = ChatGPTLabels()
+    COPY_RESPONSE_BUTTON: str = "button[data-testid='copy-turn-action-button']"
 
 
 @dataclass(frozen=True)
@@ -72,7 +72,7 @@ class Labels:
     TEXTAREA: str = "textarea"
 
 
-LABELS = Labels()
+    TEXTAREA: str = "textarea"
 
 
 def _env_int(name: str, default: int) -> int:
@@ -126,4 +126,16 @@ class Settings:
     chatgpt_navigation_timeout_ms: int = _env_int("CHATGPT_NAVIGATION_TIMEOUT_MS", 30_000)
 
 
-SETTINGS = Settings()
+    chatgpt_response_timeout_ms: int = _env_int("CHATGPT_RESPONSE_TIMEOUT_MS", 120_000)
+    chatgpt_navigation_timeout_ms: int = _env_int("CHATGPT_NAVIGATION_TIMEOUT_MS", 30_000)
+
+
+@dataclass(frozen=True)
+class Config:
+    """Single source of truth configuration for the automation."""
+    chatgpt: ChatGPTLabels = field(default_factory=ChatGPTLabels)
+    akhara: Labels = field(default_factory=Labels)
+    settings: Settings = field(default_factory=Settings)
+
+
+CONFIG = Config()

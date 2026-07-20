@@ -30,7 +30,7 @@ from pathlib import Path
 
 from .automation import AkharaOCRClient, AkharaOCRError
 from .chatgpt import ChatGPTClient, ChatGPTError
-from .config import SETTINGS
+from .config import CONFIG
 
 logger = logging.getLogger("akhara_ocr")
 
@@ -45,27 +45,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--glob", dest="glob_pattern", help="Glob pattern, e.g. 'photos/*.jpg'.")
     parser.add_argument(
         "--output-dir",
-        default=SETTINGS.output_dir,
-        help=f"Directory to save output file(s) (default: {SETTINGS.output_dir}).",
+        default=CONFIG.settings.output_dir,
+        help=f"Directory to save output file(s) (default: {CONFIG.settings.output_dir}).",
     )
     parser.add_argument(
         "--no-save", action="store_true", help="Print only, don't write output files."
     )
     parser.add_argument("--headed", action="store_true", help="Show the browser window(s).")
     parser.add_argument(
-        "--slow-mo", type=int, default=SETTINGS.slow_mo_ms, help="Slow down each action (ms)."
+        "--slow-mo", type=int, default=CONFIG.settings.slow_mo_ms, help="Slow down each action (ms)."
     )
     parser.add_argument(
         "--timeout",
         type=int,
-        default=SETTINGS.ocr_timeout_ms,
-        help=f"Max ms to wait for OCR per image (default: {SETTINGS.ocr_timeout_ms}).",
+        default=CONFIG.settings.ocr_timeout_ms,
+        help=f"Max ms to wait for OCR per image (default: {CONFIG.settings.ocr_timeout_ms}).",
     )
     parser.add_argument(
         "--nav-timeout",
         type=int,
-        default=SETTINGS.navigation_timeout_ms,
-        help=f"Max ms to wait for page navigation (default: {SETTINGS.navigation_timeout_ms}).",
+        default=CONFIG.settings.navigation_timeout_ms,
+        help=f"Max ms to wait for page navigation (default: {CONFIG.settings.navigation_timeout_ms}).",
     )
     parser.add_argument(
         "--to-chatgpt",
@@ -76,8 +76,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--prompt-file",
-        default=SETTINGS.prompt_file,
-        help=f"Prompt file to prepend before the OCR text (default: {SETTINGS.prompt_file}).",
+        default=CONFIG.settings.prompt_file,
+        help=f"Prompt file to prepend before the OCR text (default: {CONFIG.settings.prompt_file}).",
     )
     parser.add_argument(
         "--type",
@@ -89,10 +89,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--chatgpt-timeout",
         type=int,
-        default=SETTINGS.chatgpt_response_timeout_ms,
+        default=CONFIG.settings.chatgpt_response_timeout_ms,
         help=(
             f"Max ms to wait for a ChatGPT reply "
-            f"(default: {SETTINGS.chatgpt_response_timeout_ms})."
+            f"(default: {CONFIG.settings.chatgpt_response_timeout_ms})."
         ),
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")

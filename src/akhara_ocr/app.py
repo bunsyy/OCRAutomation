@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import shutil
 from pathlib import Path
 
 import gradio as gr
@@ -18,11 +19,12 @@ TYPE_PROMPT_MAP = {
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 
 
-async def process_document(image_path: str, doc_type: str, show_browser: bool, slow_mo_ms: int) -> tuple[str, str, str]:
+async def process_document(image_path: str, doc_type: str, show_browser: bool, slow_mo_ms: int, progress=gr.Progress()) -> tuple[str, str, str]:
     """
     Core function that runs the OCR and ChatGPT pipeline.
     Returns (raw_ocr_text, chatgpt_markdown, chatgpt_json)
     """
+    progress(0.0, desc="Initializing...")
     if not image_path:
         return ("Error: Please upload an image first.", "", {"error": "No image"})
 
@@ -40,17 +42,14 @@ async def process_document(image_path: str, doc_type: str, show_browser: bool, s
     prompt_text = prompt_file.read_text(encoding="utf-8")
 
     # We use new isolated clients per request.
-    output_dir = ROOT_DIR / "ocr_results"
-    output_dir.mkdir(parents=True, exist_ok=True)
     stem = Path(image_path).stem
 
     try:
+        progress(0.2, desc="Opening browser and running OCR...")
         async with AkharaOCRClient(headless=not show_browser, slow_mo_ms=slow_mo_ms) as ocr_client:
             ocr_text = await ocr_client.scan_image(image_path)
             
-            ocr_file = output_dir / f"{stem}.txt"
-            ocr_file.write_text(ocr_text, encoding="utf-8")
-            logger.info(f"Saved OCR result -> {ocr_file}")
+            progress(0.5, desc="OCR complete, moving to ChatGPT...")
     except AkharaOCRError as e:
         logger.error(f"OCR Error: {e}")
         return (f"OCR Error: {e}", "", {"error": str(e)})
@@ -62,9 +61,29 @@ async def process_document(image_path: str, doc_type: str, show_browser: bool, s
         return (f"Unexpected error: {e}", "", {"error": str(e)})
 
     try:
+        progress(0.6, desc="Passing OCR text to ChatGPT...")
         async with ChatGPTClient(headless=not show_browser, slow_mo_ms=slow_mo_ms) as chatgpt_client:
             result = await chatgpt_client.ask(prompt_text, ocr_text)
             
+            progress(0.9, desc="Saving final results...")
+            
+            # Determine group date
+            group_date = "unknown_date"
+            try:
+                import json
+                data = json.loads(result["json"])
+                if "effectiveStart" in data and data["effectiveStart"]:
+                    group_date = data["effectiveStart"]
+            except Exception:
+                pass
+            
+            output_dir = ROOT_DIR / "ocr_results" / "gas_price" / group_date
+            output_dir.mkdir(parents=True, exist_ok=True)
+            
+            ocr_file = output_dir / f"{stem}.txt"
+            ocr_file.write_text(ocr_text, encoding="utf-8")
+            logger.info(f"Saved OCR result -> {ocr_file}")
+
             md_file = output_dir / f"{stem}.md"
             md_file.write_text(result["markdown"], encoding="utf-8")
             logger.info(f"Saved markdown -> {md_file}")
@@ -73,9 +92,33 @@ async def process_document(image_path: str, doc_type: str, show_browser: bool, s
             json_file.write_text(result["json"], encoding="utf-8")
             logger.info(f"Saved json -> {json_file}")
             
+            # Save original photo named as the date (YYYYMMDD without dashes)
+            photo_dir = ROOT_DIR / "photo" / "gas_price"
+            photo_dir.mkdir(parents=True, exist_ok=True)
+            photo_ext = Path(image_path).suffix
+            photo_name_date = group_date.replace("-", "")
+            photo_path = photo_dir / f"{photo_name_date}{photo_ext}"
+            shutil.copy2(image_path, photo_path)
+            logger.info(f"Saved original photo -> {photo_path}")
+            
+            progress(1.0, desc="Done!")
             return (ocr_text, result["markdown"], result["json"])
     except ChatGPTError as e:
         logger.error(f"ChatGPT Error: {e}")
+        
+        # Save OCR text even if ChatGPT failed
+        output_dir = ROOT_DIR / "ocr_results" / "gas_price" / "unknown_date"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        ocr_file = output_dir / f"{stem}.txt"
+        ocr_file.write_text(ocr_text, encoding="utf-8")
+        
+        # Save photo with unknown date
+        photo_dir = ROOT_DIR / "photo" / "gas_price"
+        photo_dir.mkdir(parents=True, exist_ok=True)
+        photo_ext = Path(image_path).suffix
+        photo_path = photo_dir / f"unknown_date_{stem}{photo_ext}"
+        shutil.copy2(image_path, photo_path)
+        
         return (ocr_text, f"ChatGPT Error: {e}", {"error": str(e)})
     except asyncio.CancelledError:
         logger.info("Process aborted by user.")
@@ -136,20 +179,42 @@ def build_app() -> gr.Blocks:
                         )
 
         # Connect the UI
-        scan_event = submit_btn.click(
+        start_event = submit_btn.click(
+            fn=lambda: gr.Button(interactive=False, value="Processing..."),
+            outputs=[submit_btn],
+        )
+        process_event = start_event.then(
             fn=process_document,
             inputs=[image_input, type_dropdown, show_browser_checkbox, slow_mo_slider],
             outputs=[ocr_output, markdown_output, json_output],
         )
+        process_event.then(
+            fn=lambda: gr.Button(interactive=True, value="Scan & Process"),
+            outputs=[submit_btn],
+        )
         
-        # Abort cancels the scan event
-        abort_btn.click(fn=None, cancels=[scan_event])
+        # Abort cancels the process event and resets button
+        abort_btn.click(
+            fn=lambda: gr.Button(interactive=True, value="Scan & Process"),
+            outputs=[submit_btn],
+            cancels=[process_event]
+        )
 
     return app
 
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    log_dir = ROOT_DIR / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        handlers=[
+            logging.FileHandler(log_dir / "akhara-ocr.log"),
+            logging.StreamHandler()
+        ]
+    )
     app = build_app()
     # Share=False for local usage, True to create a public link
     app.launch(server_name="127.0.0.1", server_port=7860, share=False)

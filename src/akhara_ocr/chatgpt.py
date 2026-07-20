@@ -11,18 +11,20 @@ limit and no memory across runs. If you hit throttling on long OCR text or
 big batches, that's the signal to switch to an authenticated session
 instead.
 
-IMPORTANT - selector fragility: the CSS selectors in `CHATGPT_LABELS`
-(config.py) are based on ChatGPT's web UI `data-testid` attributes as of
-this writing. OpenAI changes this UI relatively often and I can't verify
-these against the live site from here - if `ask()` or `get_last_response()`
-start failing, re-inspect chatgpt.com with `--headed` and update
-`CHATGPT_LABELS` accordingly (same pattern as akhara_ocr/config.py's
-`LABELS`).
+# IMPORTANT - selector fragility: the CSS selectors in `CONFIG.chatgpt`
+# are tightly coupled to chatgpt.com's live DOM. If they change classes
+# or attributes (e.g. for A/B tests or site updates), these selectors
+# will break and `wait_for_selector` will timeout.
+#
+# If you get timeouts during the ChatGPT step, inspect the live site in
+# a fresh incognito window and update the selectors in `CONFIG.chatgpt`
+# accordingly (same pattern as akhara_ocr/config.py's `CONFIG.akhara`).
 """
 
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from playwright.async_api import (
     Browser,
@@ -35,7 +37,7 @@ from playwright.async_api import (
     TimeoutError as PlaywrightTimeoutError,
 )
 
-from .config import CHATGPT_LABELS, SETTINGS
+from .config import CONFIG
 
 logger = logging.getLogger("akhara_ocr.chatgpt")
 
@@ -58,9 +60,9 @@ class ChatGPTClient:
     def __init__(
         self,
         headless: bool = True,
-        navigation_timeout_ms: int = SETTINGS.chatgpt_navigation_timeout_ms,
-        response_timeout_ms: int = SETTINGS.chatgpt_response_timeout_ms,
-        slow_mo_ms: int = SETTINGS.slow_mo_ms,
+        navigation_timeout_ms: int = CONFIG.settings.chatgpt_navigation_timeout_ms,
+        response_timeout_ms: int = CONFIG.settings.chatgpt_response_timeout_ms,
+        slow_mo_ms: int = CONFIG.settings.slow_mo_ms,
     ) -> None:
         self.headless = headless
         self.navigation_timeout_ms = navigation_timeout_ms
@@ -100,13 +102,13 @@ class ChatGPTClient:
         # Copy button) requires clipboard access.
         await self._context.grant_permissions(
             ["clipboard-read", "clipboard-write"],
-            origin=CHATGPT_LABELS.BASE_URL.rstrip("/"),
+            origin=CONFIG.chatgpt.BASE_URL.rstrip("/"),
         )
         self._page = await self._context.new_page()
         self._page.set_default_timeout(self.navigation_timeout_ms)
 
         await self._page.goto(
-            CHATGPT_LABELS.BASE_URL,
+            CONFIG.chatgpt.BASE_URL,
             wait_until="domcontentloaded",
             timeout=self.navigation_timeout_ms,
         )
@@ -114,7 +116,7 @@ class ChatGPTClient:
         # settle before we inspect where we actually ended up.
         await self._page.wait_for_timeout(1_000)
         landed_url = self._page.url
-        logger.info("Landed on %s after navigating to %s", landed_url, CHATGPT_LABELS.BASE_URL)
+        logger.info("Landed on %s after navigating to %s", landed_url, CONFIG.chatgpt.BASE_URL)
 
         if "chatgpt.com" not in landed_url or "/auth" in landed_url or "login" in landed_url:
             # We were actually redirected off the chat page to a distinct
@@ -145,7 +147,7 @@ class ChatGPTClient:
         # hasn't rendered yet behind a "Stay logged out" prompt.
         try:
             await self._page.click(
-                f"text={CHATGPT_LABELS.STAY_LOGGED_OUT_TEXT}", timeout=5_000
+                f"text={CONFIG.chatgpt.STAY_LOGGED_OUT_TEXT}", timeout=5_000
             )
             logger.info("Clicked 'Stay logged out'")
         except PlaywrightTimeoutError:
@@ -159,13 +161,18 @@ class ChatGPTClient:
 
         try:
             await self._page.wait_for_selector(
-                CHATGPT_LABELS.PROMPT_TEXTBOX, timeout=self.navigation_timeout_ms
+                CONFIG.chatgpt.PROMPT_TEXTBOX, timeout=self.navigation_timeout_ms
             )
         except PlaywrightTimeoutError as e:
+            html = await self._page.content()
+            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "chatgpt_textbox_error.html").write_text(html, encoding="utf-8")
+            logger.error("Dumped ChatGPT HTML to logs/chatgpt_textbox_error.html")
             raise ChatGPTError(
                 f"Prompt textbox never appeared (currently on {self._page.url}) - "
-                "the logged-out flow may have changed. Try --headed to see what's "
-                "actually on screen."
+                f"the logged-out flow may have changed. HTML dumped to logs. "
+                f"Try --headed to see what's actually on screen."
             ) from e
 
         self._ready = True
@@ -198,33 +205,38 @@ class ChatGPTClient:
         # Fresh chat each call, so prior turns in this session don't bleed
         # into context for the next document.
         await page.goto(
-            CHATGPT_LABELS.BASE_URL,
+            CONFIG.chatgpt.BASE_URL,
             wait_until="domcontentloaded",
             timeout=self.navigation_timeout_ms,
         )
 
         message = f"{prompt}\n\n---\n\nOCR text:\n\n{ocr_text}"
 
+        logger.info(f"Looking for prompt textbox to send message using selector: {CONFIG.chatgpt.PROMPT_TEXTBOX}")
         try:
-            textbox = page.locator(CHATGPT_LABELS.PROMPT_TEXTBOX)
+            textbox = page.locator(CONFIG.chatgpt.PROMPT_TEXTBOX)
             await textbox.wait_for(state="visible", timeout=self.navigation_timeout_ms)
             await textbox.click()
             # fill() is instant and avoids per-character key events choking
             # on a very long pasted OCR block.
             await textbox.fill(message)
-            await page.click(CHATGPT_LABELS.SEND_BUTTON)
+            
+            logger.info(f"Clicking send button: {CONFIG.chatgpt.SEND_BUTTON}")
+            await page.click(CONFIG.chatgpt.SEND_BUTTON)
         except PlaywrightTimeoutError as e:
             raise ChatGPTError(f"Could not send message to ChatGPT: {e}") from e
 
         # The stop button is present while a response is streaming and
-        # disappears once it's done - a more reliable "are we finished"
+        # Wait for the stop button to appear, then disappear. This is a cleaner
         # signal than polling text length, which can look done mid-stream.
+        logger.info(f"Waiting for stop button to appear: {CONFIG.chatgpt.STOP_BUTTON}")
         try:
             await page.wait_for_selector(
-                CHATGPT_LABELS.STOP_BUTTON, state="visible", timeout=self.navigation_timeout_ms
+                CONFIG.chatgpt.STOP_BUTTON, state="visible", timeout=self.navigation_timeout_ms
             )
+            logger.info(f"Waiting for stop button to disappear: {CONFIG.chatgpt.STOP_BUTTON}")
             await page.wait_for_selector(
-                CHATGPT_LABELS.STOP_BUTTON, state="hidden", timeout=self.response_timeout_ms
+                CONFIG.chatgpt.STOP_BUTTON, state="hidden", timeout=self.response_timeout_ms
             )
         except PlaywrightTimeoutError as e:
             raise ChatGPTError(
@@ -253,10 +265,22 @@ class ChatGPTClient:
             raise ChatGPTError("Client not started")
         page = self._page
 
-        last_message = page.locator(CHATGPT_LABELS.ASSISTANT_MESSAGE).last
-        await last_message.hover()
+        # find the final assistant container
+        logger.info(f"Looking for final assistant message container: {CONFIG.chatgpt.ASSISTANT_MESSAGE}")
+        try:
+            last_message = page.locator(CONFIG.chatgpt.ASSISTANT_MESSAGE).last
+            await last_message.hover(timeout=self.navigation_timeout_ms)
+        except PlaywrightTimeoutError as e:
+            html = await page.content()
+            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "chatgpt_error.html").write_text(html, encoding="utf-8")
+            logger.error("Dumped ChatGPT HTML to logs/chatgpt_error.html")
+            raise ChatGPTError(f"Could not find assistant message. HTML dumped to logs. Error: {e}") from e
 
-        code_block_copy_buttons = last_message.locator(CHATGPT_LABELS.CODE_BLOCK_COPY_BUTTON)
+        # In ChatGPT's new UI, code blocks have their own explicit Copy buttons
+        logger.info(f"Looking for code block copy buttons: {CONFIG.chatgpt.CODE_BLOCK_COPY_BUTTON}")
+        code_block_copy_buttons = last_message.locator(CONFIG.chatgpt.CODE_BLOCK_COPY_BUTTON)
         block_count = await code_block_copy_buttons.count()
         if block_count != 2:
             raise ChatGPTError(
