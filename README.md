@@ -31,8 +31,9 @@ akhara-ocr-automation/
 ```
 
 **Why this layout:**
+
 - **`src/` layout** — keeps the installed package separate from the repo
-  root, so tests run against the *installed* package, catching packaging
+  root, so tests run against the _installed_ package, catching packaging
   bugs (missing files, broken imports) that a flat layout hides.
 - **`config.py` isolated** — every Khmer button label and every timeout
   lives here. If the site's copy changes, this is the only file to touch.
@@ -51,6 +52,9 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
 make install-dev                 # editable install + dev tools + browser binary
 # (equivalent to: pip install -e ".[dev]" && playwright install chromium)
+
+# Optional: To use the Gradio Web UI, install the UI dependencies:
+python3 -m pip install -e ".[ui]"
 ```
 
 Copy `.env.example` to `.env` if you want to override any default timeout
@@ -64,11 +68,22 @@ or run mode without touching code.
 akhara-ocr photo.jpg
 akhara-ocr photo1.jpg photo2.png
 akhara-ocr --glob "photos/*.jpg" --output-dir results/
+akhara-ocr photo.jpg --type gasoline-price       # process with specific prompt template
 akhara-ocr photo.jpg --headed --slow-mo 250 -v   # debug: watch it click through
 akhara-ocr photo.jpg --no-save                   # print only
 ```
 
 Run `akhara-ocr --help` for the full option list.
+
+### Web UI (Gradio)
+
+If you installed the `[ui]` dependencies, you can launch a local, interactive web interface to scan documents and view the structured results:
+
+```bash
+akhara-ocr-ui
+```
+
+This will start a local web server (usually at `http://127.0.0.1:7860`). Open it in your browser to upload an image and process it.
 
 ### As a library
 
@@ -109,12 +124,12 @@ every push and PR.
 
 ## Troubleshooting
 
-| Symptom | Fix |
-|---|---|
-| `Executable doesn't exist` on launch | Run `playwright install chromium` |
-| Times out at "continue as guest" | Site copy changed — update `LABELS.CONTINUE_AS_GUEST` in `config.py` |
-| Times out waiting for OCR result | Raise `--timeout`; check with `--headed` that the image actually uploaded |
-| File chooser never opens | The image-source option in the modal may have moved — inspect with `--headed --slow-mo 300` |
+| Symptom                              | Fix                                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `Executable doesn't exist` on launch | Run `playwright install chromium`                                                           |
+| Times out at "continue as guest"     | Site copy changed — update `LABELS.CONTINUE_AS_GUEST` in `config.py`                        |
+| Times out waiting for OCR result     | Raise `--timeout`; check with `--headed` that the image actually uploaded                   |
+| File chooser never opens             | The image-source option in the modal may have moved — inspect with `--headed --slow-mo 300` |
 
 ---
 
@@ -154,10 +169,12 @@ docker compose exec api python -m api.admin_cli create-key <customer_id_from_abo
 # 4. Scan an image
 curl -X POST http://localhost:8000/v1/scan \
   -H "X-API-Key: sk_live_..." \
-  -F "file=@photo.jpg"
+  -F "file=@photo.jpg" \
+  -F "type=gasoline-price"  # optional, maps to specific prompt
 ```
 
 Response:
+
 ```json
 {
   "ocr_text": "...",

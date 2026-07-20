@@ -25,9 +25,13 @@ dev = [
     "black>=24.0",
     "python-dotenv>=1.0",
 ]
+ui = [
+    "gradio>=4.0",
+]
 
 [project.scripts]
 akhara-ocr = "akhara_ocr.cli:main"
+akhara-ocr-ui = "akhara_ocr.app:main"
 
 [build-system]
 requires = ["setuptools>=68.0"]
