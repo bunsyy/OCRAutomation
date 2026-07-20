@@ -110,11 +110,39 @@ class ChatGPTClient:
             wait_until="domcontentloaded",
             timeout=self.navigation_timeout_ms,
         )
+        # Let any client-side redirect (interstitial vs. real auth route)
+        # settle before we inspect where we actually ended up.
+        await self._page.wait_for_timeout(1_000)
+        landed_url = self._page.url
+        logger.info("Landed on %s after navigating to %s", landed_url, CHATGPT_LABELS.BASE_URL)
 
-        # A fresh/incognito session gets a sign-up interstitial in front of
-        # the chat box - manually you'd click "Stay logged out" to get past
-        # it. It doesn't always appear (varies by load), so don't hard-fail
-        # if it's missing; just proceed to waiting on the textbox either way.
+        if "chatgpt.com" not in landed_url or "/auth" in landed_url or "login" in landed_url:
+            # We were actually redirected off the chat page to a distinct
+            # login route - not just shown an overlay on top of it. A
+            # "Stay logged out" click can't fix this: that button lives on
+            # chatgpt.com's own interstitial, not on an auth page, so
+            # clicking blind here would just fail or click the wrong thing.
+            #
+            # This is also a different problem than a UI change: you
+            # confirmed a real incognito tab reaches the chat box fine from
+            # here, so an automated context landing on a login route
+            # instead is most likely OpenAI's bot/anti-abuse detection
+            # flagging the automated browser, not a missing button.
+            raise ChatGPTError(
+                f"Redirected to a login route ({landed_url}) instead of the chat "
+                "page, even though a real incognito browser reaches the chat box "
+                "fine from here. This looks like automated-browser detection "
+                "rather than a missing 'Stay logged out' click - Playwright's "
+                "default Chromium has a detectable automation fingerprint that "
+                "manual incognito doesn't. Fixing this reliably needs either an "
+                "authenticated session (the persistent-profile approach from "
+                "earlier) or anti-fingerprinting measures, which is a bigger "
+                "change than a selector fix - let me know which direction you "
+                "want to take before I build further on the logged-out path."
+            )
+
+        # Same-page interstitial case: still on chatgpt.com, chat box just
+        # hasn't rendered yet behind a "Stay logged out" prompt.
         try:
             await self._page.click(
                 f"text={CHATGPT_LABELS.STAY_LOGGED_OUT_TEXT}", timeout=5_000
@@ -129,9 +157,9 @@ class ChatGPTClient:
             )
         except PlaywrightTimeoutError as e:
             raise ChatGPTError(
-                "Prompt textbox never appeared after loading chatgpt.com - the "
-                "logged-out flow may have changed, or this session got routed to "
-                "a login wall. Try --headed to see what's actually on screen."
+                f"Prompt textbox never appeared (currently on {self._page.url}) - "
+                "the logged-out flow may have changed. Try --headed to see what's "
+                "actually on screen."
             ) from e
 
         self._ready = True
