@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -7,13 +8,9 @@ import gradio as gr
 
 from .automation import AkharaOCRClient, AkharaOCRError
 from .chatgpt import ChatGPTClient, ChatGPTError
+from .config import CONFIG, DOCUMENT_TYPES, PATHS
 
 logger = logging.getLogger("akhara_ocr.app")
-
-# Hardcode or load from config (copied from cli.py / api/main.py logic)
-TYPE_PROMPT_MAP = {
-    "gasoline-price": "prompts/gasoline-accouncement-chatgpt-prompt.md",
-}
 
 # The root directory of the project, used to resolve prompt files
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -31,11 +28,11 @@ async def process_document(image_path: str, doc_type: str, show_browser: bool, s
     if not doc_type:
         return ("Error: Please select a document type.", "", {"error": "No type"})
 
-    prompt_rel_path = TYPE_PROMPT_MAP.get(doc_type)
-    if not prompt_rel_path:
+    doc_cfg = DOCUMENT_TYPES.get(doc_type)
+    if not doc_cfg:
         return (f"Error: Unknown document type '{doc_type}'", "", {"error": "Unknown type"})
 
-    prompt_file = ROOT_DIR / prompt_rel_path
+    prompt_file = ROOT_DIR / doc_cfg.prompt
     if not prompt_file.exists():
         return (f"Error: Prompt file not found at {prompt_file}", "", {"error": "Missing prompt"})
 
@@ -46,7 +43,14 @@ async def process_document(image_path: str, doc_type: str, show_browser: bool, s
 
     try:
         progress(0.2, desc="Opening browser and running OCR...")
-        async with AkharaOCRClient(headless=not show_browser, slow_mo_ms=slow_mo_ms) as ocr_client:
+        # Use per-type timeout if configured, otherwise fall back to global setting
+        ocr_timeout_ms = doc_cfg.timeouts.get("ocr", CONFIG.settings.ocr_timeout_ms)
+        logger.info(f"Using OCR timeout: {ocr_timeout_ms}ms for '{doc_type}'")
+        async with AkharaOCRClient(
+            headless=not show_browser,
+            slow_mo_ms=slow_mo_ms,
+            ocr_timeout_ms=ocr_timeout_ms,
+        ) as ocr_client:
             ocr_text = await ocr_client.scan_image(image_path)
             
             progress(0.5, desc="OCR complete, moving to ChatGPT...")
@@ -62,7 +66,16 @@ async def process_document(image_path: str, doc_type: str, show_browser: bool, s
 
     try:
         progress(0.6, desc="Passing OCR text to ChatGPT...")
-        async with ChatGPTClient(headless=not show_browser, slow_mo_ms=slow_mo_ms) as chatgpt_client:
+        # Use per-type timeout if configured, otherwise fall back to global setting
+        chatgpt_response_timeout_ms = doc_cfg.timeouts.get(
+            "chatgpt_response", CONFIG.settings.chatgpt_response_timeout_ms
+        )
+        logger.info(f"Using ChatGPT response timeout: {chatgpt_response_timeout_ms}ms for '{doc_type}'")
+        async with ChatGPTClient(
+            headless=not show_browser,
+            slow_mo_ms=slow_mo_ms,
+            response_timeout_ms=chatgpt_response_timeout_ms,
+        ) as chatgpt_client:
             result = await chatgpt_client.ask(prompt_text, ocr_text)
             
             progress(0.9, desc="Saving final results...")
@@ -77,7 +90,7 @@ async def process_document(image_path: str, doc_type: str, show_browser: bool, s
             except Exception:
                 pass
             
-            output_dir = ROOT_DIR / "ocr_results" / "gas_price" / group_date
+            output_dir = ROOT_DIR / PATHS.ocr_results / doc_cfg.output_subdir / group_date
             output_dir.mkdir(parents=True, exist_ok=True)
             
             ocr_file = output_dir / f"{stem}.txt"
@@ -93,7 +106,7 @@ async def process_document(image_path: str, doc_type: str, show_browser: bool, s
             logger.info(f"Saved json -> {json_file}")
             
             # Save original photo named as the date (YYYYMMDD without dashes)
-            photo_dir = ROOT_DIR / "photo" / "gas_price"
+            photo_dir = ROOT_DIR / PATHS.photos / doc_cfg.photo_subdir
             photo_dir.mkdir(parents=True, exist_ok=True)
             photo_ext = Path(image_path).suffix
             photo_name_date = group_date.replace("-", "")
@@ -105,20 +118,6 @@ async def process_document(image_path: str, doc_type: str, show_browser: bool, s
             return (ocr_text, result["markdown"], result["json"])
     except ChatGPTError as e:
         logger.error(f"ChatGPT Error: {e}")
-        
-        # Save OCR text even if ChatGPT failed
-        output_dir = ROOT_DIR / "ocr_results" / "gas_price" / "unknown_date"
-        output_dir.mkdir(parents=True, exist_ok=True)
-        ocr_file = output_dir / f"{stem}.txt"
-        ocr_file.write_text(ocr_text, encoding="utf-8")
-        
-        # Save photo with unknown date
-        photo_dir = ROOT_DIR / "photo" / "gas_price"
-        photo_dir.mkdir(parents=True, exist_ok=True)
-        photo_ext = Path(image_path).suffix
-        photo_path = photo_dir / f"unknown_date_{stem}{photo_ext}"
-        shutil.copy2(image_path, photo_path)
-        
         return (ocr_text, f"ChatGPT Error: {e}", {"error": str(e)})
     except asyncio.CancelledError:
         logger.info("Process aborted by user.")
@@ -144,8 +143,8 @@ def build_app() -> gr.Blocks:
                 image_input = gr.Image(type="filepath", label="Upload Document")
                 filename_display = gr.Textbox(label="Uploaded Filename", interactive=False)
                 type_dropdown = gr.Dropdown(
-                    choices=list(TYPE_PROMPT_MAP.keys()),
-                    value="gasoline-price",
+                    choices=[(v.label, k) for k, v in DOCUMENT_TYPES.items()],
+                    value=next(iter(DOCUMENT_TYPES), None),
                     label="Document Type",
                 )
                 show_browser_checkbox = gr.Checkbox(label="Show Browser (Headed Mode)", value=True)

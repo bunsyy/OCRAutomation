@@ -212,6 +212,17 @@ class ChatGPTClient:
 
         message = f"{prompt}\n\n---\n\nOCR text:\n\n{ocr_text}"
 
+        # Log the full compiled prompt so it can be inspected if ChatGPT misbehaves
+        log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        prompt_log = log_dir / "chatgpt_prompt.txt"
+        prompt_log.write_text(message, encoding="utf-8")
+        logger.info(
+            "Compiled prompt written to logs/chatgpt_prompt.txt (%d chars, %d lines)",
+            len(message),
+            message.count("\n") + 1,
+        )
+
         logger.info(f"Looking for prompt textbox to send message using selector: {CONFIG.chatgpt.PROMPT_TEXTBOX}")
         try:
             textbox = page.locator(CONFIG.chatgpt.PROMPT_TEXTBOX)
@@ -226,71 +237,48 @@ class ChatGPTClient:
         except PlaywrightTimeoutError as e:
             raise ChatGPTError(f"Could not send message to ChatGPT: {e}") from e
 
-        # The stop button is present while a response is streaming and
-        # Wait for the stop button to appear, then disappear. This is a cleaner
-        # signal than polling text length, which can look done mid-stream.
-        logger.info(f"Waiting for stop button to appear: {CONFIG.chatgpt.STOP_BUTTON}")
+        # Instead of waiting for stop/pause buttons to appear and disappear (which
+        # can be flaky if ChatGPT changes the button to "Pause" mid-stream), we
+        # simply wait for the final "Copy" button to appear on the assistant's
+        # message, which reliably indicates the turn is completely finished.
+        logger.info("Waiting for ChatGPT to finish generating both code blocks...")
         try:
+            # Wait for the assistant message container to appear first
             await page.wait_for_selector(
-                CONFIG.chatgpt.STOP_BUTTON, state="visible", timeout=self.navigation_timeout_ms
+                CONFIG.chatgpt.ASSISTANT_MESSAGE, state="visible", timeout=self.navigation_timeout_ms
             )
-            logger.info(f"Waiting for stop button to disappear: {CONFIG.chatgpt.STOP_BUTTON}")
-            await page.wait_for_selector(
-                CONFIG.chatgpt.STOP_BUTTON, state="hidden", timeout=self.response_timeout_ms
-            )
-        except PlaywrightTimeoutError as e:
-            raise ChatGPTError(
-                f"ChatGPT response did not finish within {self.response_timeout_ms}ms: {e}"
-            ) from e
-
-        return await self.get_last_response()
-
-    async def get_last_response(self) -> dict[str, str]:
-        """
-        Read back the last response by copying its code blocks individually
-        (one click per block's own Copy icon). Returns
-        {"markdown": ..., "json": ...} - matches prompt-chatgpt.md's
-        "exactly two fenced code blocks: Markdown, then JSON" contract, and
-        is more reliable than the turn-level "Copy response" button since it
-        grabs each block's raw content directly rather than a flattened
-        copy of the whole message.
-
-        Raises ChatGPTError if the response doesn't contain exactly two
-        code blocks, since prompt-chatgpt.md always expects Markdown then
-        JSON in that order - anything else means the model didn't follow
-        the format and the caller should know rather than silently getting
-        a wrong or missing file.
-        """
-        if self._page is None:
-            raise ChatGPTError("Client not started")
-        page = self._page
-
-        # find the final assistant container
-        logger.info(f"Looking for final assistant message container: {CONFIG.chatgpt.ASSISTANT_MESSAGE}")
-        try:
+            
             last_message = page.locator(CONFIG.chatgpt.ASSISTANT_MESSAGE).last
-            await last_message.hover(timeout=self.navigation_timeout_ms)
+            
+            # The prompt asks for exactly 2 code blocks (Markdown, then JSON).
+            # We wait for the Copy button on the SECOND code block to appear.
+            # This ensures generation of both blocks is completely finished.
+            code_block_copy_buttons = last_message.locator(CONFIG.chatgpt.CODE_BLOCK_COPY_BUTTON)
+            await code_block_copy_buttons.nth(1).wait_for(
+                state="visible", timeout=self.response_timeout_ms
+            )
+            logger.info("ChatGPT finished generating both code blocks.")
         except PlaywrightTimeoutError as e:
+            # Dump the HTML and text content to debug what ChatGPT actually sent
             html = await page.content()
+            try:
+                text_content = await last_message.text_content()
+            except Exception:
+                text_content = "Could not extract text"
+                
             log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
-            (log_dir / "chatgpt_error.html").write_text(html, encoding="utf-8")
-            logger.error("Dumped ChatGPT HTML to logs/chatgpt_error.html")
-            raise ChatGPTError(f"Could not find assistant message. HTML dumped to logs. Error: {e}") from e
-
-        # In ChatGPT's new UI, code blocks have their own explicit Copy buttons
-        logger.info(f"Looking for code block copy buttons: {CONFIG.chatgpt.CODE_BLOCK_COPY_BUTTON}")
-        code_block_copy_buttons = last_message.locator(CONFIG.chatgpt.CODE_BLOCK_COPY_BUTTON)
-        block_count = await code_block_copy_buttons.count()
-        if block_count != 2:
+            (log_dir / "chatgpt_format_error.html").write_text(html, encoding="utf-8")
+            (log_dir / "chatgpt_format_error.txt").write_text(text_content or "", encoding="utf-8")
+            logger.error("Dumped ChatGPT HTML and text to logs/chatgpt_format_error.*")
+            
             raise ChatGPTError(
-                f"Expected exactly 2 code blocks (Markdown, then JSON) in ChatGPT's "
-                f"response, found {block_count}. The model may not have followed "
-                f"prompts/prompt-chatgpt.md's output format."
-            )
+                f"ChatGPT response did not finish within {self.response_timeout_ms}ms "
+                f"or it did not generate exactly 2 code blocks. Check logs/chatgpt_format_error.txt"
+            ) from e
 
         blocks: list[str] = []
-        for i in range(block_count):
+        for i in range(2):
             button = code_block_copy_buttons.nth(i)
             await button.scroll_into_view_if_needed()
             try:
@@ -298,6 +286,9 @@ class ChatGPTClient:
             except PlaywrightTimeoutError as e:
                 raise ChatGPTError(f"Could not click copy button on code block {i + 1}: {e}") from e
 
+            # Wait a tiny bit for the clipboard to receive the text
+            await page.wait_for_timeout(200)
+            
             try:
                 block_text = await page.evaluate("() => navigator.clipboard.readText()")
             except Exception as e:
