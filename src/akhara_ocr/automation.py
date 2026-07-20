@@ -199,10 +199,27 @@ class AkharaOCRClient:
         try:
             await page.wait_for_function(
                 """() => {
+                    if (window.__lastTextLength === undefined) {
+                        window.__lastTextLength = -1;
+                        window.__stableCount = 0;
+                    }
+                    let currentLen = 0;
                     const els = document.querySelectorAll('textarea');
                     for (const el of els) {
                         const val = el.value || el.textContent || '';
-                        if (val.trim().length > 0) return true;
+                        if (val.trim().length > currentLen) {
+                            currentLen = val.trim().length;
+                        }
+                    }
+                    if (currentLen > 0) {
+                        if (currentLen === window.__lastTextLength) {
+                            window.__stableCount++;
+                            // Wait for ~20 frames of stability (usually ~2 seconds)
+                            if (window.__stableCount >= 20) return true;
+                        } else {
+                            window.__lastTextLength = currentLen;
+                            window.__stableCount = 0;
+                        }
                     }
                     return false;
                 }""",

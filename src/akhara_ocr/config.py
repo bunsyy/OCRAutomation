@@ -65,7 +65,7 @@ class Labels:
 
     # Post-scan actions
     RESCAN_BUTTON: str = "ចាប់ផ្ដើម OCR ថ្មី"  # "Start new OCR"
-    COPY_BUTTON: str = "ចម្លងអត្ថបទ OCR"  # "Copy OCR text"
+    COPY_BUTTON: str = "ចម្លង"  # "Copy"
     PROOFREAD_BUTTON: str = "ពិនិត្យអក្ខរាវិរុទ្ធ"  # "Proofread spelling"
 
     # Generic
