@@ -1,15 +1,23 @@
 [project]
 name = "akhara-ocr-automation"
-version = "0.1.0"
-description = "Automates uploading images to akhara.online and extracting OCR text"
+version = "0.3.0"
+description = "Automate akhara.online OCR + ChatGPT conversion, with an optional subscription API service"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-    "playwright>=1.44.0",
+    "playwright>=1.45",
 ]
 
 [project.optional-dependencies]
+api = [
+    "fastapi>=0.111",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "python-multipart>=0.0.9",
+]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",

@@ -80,10 +80,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help=f"Prompt file to prepend before the OCR text (default: {SETTINGS.prompt_file}).",
     )
     parser.add_argument(
+        "--type",
+        help=(
+            "Type of document for OCR (e.g., 'gasoline-price'). "
+            "Automatically selects the corresponding prompt file and enables ChatGPT processing."
+        ),
+    )
+    parser.add_argument(
         "--chatgpt-timeout",
         type=int,
         default=SETTINGS.chatgpt_response_timeout_ms,
-        help=f"Max ms to wait for a ChatGPT reply (default: {SETTINGS.chatgpt_response_timeout_ms}).",
+        help=(
+            f"Max ms to wait for a ChatGPT reply "
+            f"(default: {SETTINGS.chatgpt_response_timeout_ms})."
+        ),
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
     return parser
@@ -125,6 +135,21 @@ async def run(args: argparse.Namespace) -> int:
     if not image_paths:
         logger.error("No valid image paths given. Pass images as arguments or use --glob.")
         return 1
+
+    TYPE_PROMPT_MAP = {
+        "gasoline-price": "prompts/gasoline-accouncement-chatgpt-prompt.md",
+    }
+
+    if args.type:
+        if args.type not in TYPE_PROMPT_MAP:
+            logger.error(
+                "Unknown type: %s. Available types: %s",
+                args.type,
+                ", ".join(TYPE_PROMPT_MAP.keys()),
+            )
+            return 1
+        args.to_chatgpt = True
+        args.prompt_file = TYPE_PROMPT_MAP[args.type]
 
     prompt_text = None
     if args.to_chatgpt:

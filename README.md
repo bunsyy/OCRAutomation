@@ -115,3 +115,77 @@ every push and PR.
 | Times out at "continue as guest" | Site copy changed — update `LABELS.CONTINUE_AS_GUEST` in `config.py` |
 | Times out waiting for OCR result | Raise `--timeout`; check with `--headed` that the image actually uploaded |
 | File chooser never opens | The image-source option in the modal may have moved — inspect with `--headed --slow-mo 300` |
+
+---
+
+## API Service
+
+The project also ships a FastAPI subscription API that wraps the same browser
+pipeline: `POST /v1/scan` accepts an image upload and returns the OCR text plus
+the ChatGPT-converted Markdown and JSON blocks.
+
+### Architecture
+
+- **One shared browser pair** (`src/api/worker.py`) — a single `AkharaOCRClient` +
+  `ChatGPTClient` serving all customers, one job at a time via a bounded FIFO queue.
+- **Sync endpoint** — the HTTP request blocks until processing finishes (or times out
+  with `504`). Queue full → `503`. Quota exceeded → `429`.
+- **API keys** — `sk_live_...` prefix, SHA-256 hashed at rest. Plaintext shown once
+  at creation time, never stored.
+- **Plan tiers** — `free` (10/mo), `starter` (100/mo), `pro` (1000/mo). Managed via
+  `admin_cli.py` until Stripe lands.
+- **PostgreSQL** — three tables (`customers`, `api_keys`, `usage_records`) managed
+  with Alembic.
+
+### Quickstart (Docker Compose)
+
+```bash
+# 1. Start Postgres + API
+docker compose up --build
+
+# 2. Run migrations (first time only)
+docker compose exec api alembic upgrade head
+
+# 3. Create a customer and API key
+docker compose exec api python -m api.admin_cli create-customer alice@example.com --plan starter
+docker compose exec api python -m api.admin_cli create-key <customer_id_from_above> --label "alice's key"
+# ↑ plaintext key is printed once – save it now
+
+# 4. Scan an image
+curl -X POST http://localhost:8000/v1/scan \
+  -H "X-API-Key: sk_live_..." \
+  -F "file=@photo.jpg"
+```
+
+Response:
+```json
+{
+  "ocr_text": "...",
+  "markdown": "...",
+  "json": "..."
+}
+```
+
+`GET /health` returns `{"status": "ok", "queue_depth": N}`.
+
+### Local development (without Docker)
+
+```bash
+pip install -e ".[api]"
+# start postgres separately, then:
+DATABASE_URL=postgresql+asyncpg://akhara:akhara@localhost:5432/akhara_ocr \
+  alembic upgrade head
+uvicorn api.main:app --host 0.0.0.0 --port 8000
+```
+
+### Admin CLI reference
+
+```bash
+python -m api.admin_cli create-customer <email> [--plan free|starter|pro]
+python -m api.admin_cli create-key <customer_id> [--label "..."]
+python -m api.admin_cli list-customers
+```
+
+> **⚠️ Known limitation**: the service depends on browser automation against
+> akhara.online and chatgpt.com, neither of which offers an official API.
+> UI changes on either site can break the service without notice. Monitor it.

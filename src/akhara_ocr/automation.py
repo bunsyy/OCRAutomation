@@ -86,7 +86,8 @@ class AkharaOCRClient:
         logger.info("Launching browser (headless=%s)", self.headless)
         self._playwright = await async_playwright().start()
         self._browser = await self._playwright.chromium.launch(
-            headless=self.headless, slow_mo=self.slow_mo_ms
+            headless=self.headless, slow_mo=self.slow_mo_ms,
+            args=["--incognito"]
         )
         # Fresh context = no cookies/local storage, equivalent to incognito.
         self._context = await self._browser.new_context()
@@ -194,13 +195,21 @@ class AkharaOCRClient:
         except PlaywrightTimeoutError as e:
             raise AkharaOCRError(f"Could not open file chooser for {image_path.name}: {e}") from e
 
-        # After selecting the photo, give the server-side OCR a fixed window
-        # to finish before we try to copy the result. This is simpler than
-        # polling the textarea, at the cost of always waiting the full
-        # window even if OCR finishes sooner. Bump AKHARA_POST_SELECT_WAIT_MS
-        # if you see empty/stale copies on larger images.
-        logger.info("Waiting %dms for OCR to settle", self.post_select_wait_ms)
-        await page.wait_for_timeout(self.post_select_wait_ms)
+        logger.info("Waiting up to %dms for OCR to complete (polling textarea)", self.ocr_timeout_ms)
+        try:
+            await page.wait_for_function(
+                """() => {
+                    const els = document.querySelectorAll('textarea');
+                    for (const el of els) {
+                        const val = el.value || el.textContent || '';
+                        if (val.trim().length > 0) return true;
+                    }
+                    return false;
+                }""",
+                timeout=self.ocr_timeout_ms,
+            )
+        except PlaywrightTimeoutError as e:
+            raise AkharaOCRError(f"OCR did not finish within {self.ocr_timeout_ms}ms") from e
 
         try:
             await page.click(f"text={LABELS.COPY_BUTTON}", timeout=self.default_timeout_ms)

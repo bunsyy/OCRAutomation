@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: akhara
+      POSTGRES_PASSWORD: akhara
+      POSTGRES_DB: akhara_ocr
+    ports:
+      - "5432:5432"
+    volumes:
+      - akhara_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U akhara"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://akhara:akhara@db:5432/akhara_ocr
+      # ChatGPT/akhara automation runs headless inside the container -
+      # there's no display, so --headed is not an option here. If the
+      # bot-detection issue from chatgpt.py resurfaces, debugging it will
+      # require running the automation locally (headed) rather than in
+      # this container.
+      AKHARA_HEADLESS: "true"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./prompts:/app/prompts:ro
+
+volumes:
+  akhara_pg_data:

@@ -150,6 +150,12 @@ class ChatGPTClient:
             logger.info("Clicked 'Stay logged out'")
         except PlaywrightTimeoutError:
             logger.info("No 'Stay logged out' interstitial appeared - continuing")
+            
+        # Try to dismiss any new auth modals (like modal-no-auth-login) that might intercept clicks
+        try:
+            await self._page.keyboard.press("Escape")
+        except Exception:
+            pass
 
         try:
             await self._page.wait_for_selector(
