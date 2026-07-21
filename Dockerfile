@@ -10,17 +10,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
+# Copy source first so setuptools can discover the package during install.
 COPY pyproject.toml ./
+COPY src ./src
 RUN pip install --no-cache-dir -e ".[api]"
 RUN playwright install chromium --with-deps
 
-COPY src ./src
 COPY prompts ./prompts
 COPY alembic ./alembic
 COPY alembic.ini ./
+COPY config.yaml ./
 
 ENV PYTHONPATH=/app/src
 
 EXPOSE 8000
 
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]

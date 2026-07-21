@@ -30,7 +30,8 @@ from pathlib import Path
 
 from .automation import AkharaOCRClient, AkharaOCRError
 from .chatgpt import ChatGPTClient, ChatGPTError
-from .config import CONFIG
+from .config import CONFIG, DOCUMENT_TYPES, _ROOT_DIR
+from .utils import validate_json_block
 
 logger = logging.getLogger("akhara_ocr")
 
@@ -76,14 +77,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--prompt-file",
-        default=CONFIG.settings.prompt_file,
-        help=f"Prompt file to prepend before the OCR text (default: {CONFIG.settings.prompt_file}).",
+        default=None,
+        help="Prompt file to prepend before the OCR text. Required when using --to-chatgpt without --type.",
     )
     parser.add_argument(
         "--type",
+        choices=list(DOCUMENT_TYPES.keys()),
         help=(
-            "Type of document for OCR (e.g., 'gasoline-price'). "
-            "Automatically selects the corresponding prompt file and enables ChatGPT processing."
+            f"Type of document (one of: {', '.join(DOCUMENT_TYPES.keys())}). "
+            "Automatically selects the prompt file, enables ChatGPT processing, "
+            "and applies per-type OCR/response timeouts."
         ),
     )
     parser.add_argument(
@@ -136,23 +139,24 @@ async def run(args: argparse.Namespace) -> int:
         logger.error("No valid image paths given. Pass images as arguments or use --glob.")
         return 1
 
-    TYPE_PROMPT_MAP = {
-        "gasoline-price": "prompts/gasoline-accouncement-chatgpt-prompt.md",
-    }
-
+    # Apply per-type settings when --type is given.
     if args.type:
-        if args.type not in TYPE_PROMPT_MAP:
-            logger.error(
-                "Unknown type: %s. Available types: %s",
-                args.type,
-                ", ".join(TYPE_PROMPT_MAP.keys()),
-            )
-            return 1
+        doc_cfg = DOCUMENT_TYPES[args.type]  # choices= already validated this
         args.to_chatgpt = True
-        args.prompt_file = TYPE_PROMPT_MAP[args.type]
+        args.prompt_file = str(_ROOT_DIR / doc_cfg.prompt)
+        # Override timeouts with per-type values when present
+        if "ocr" in doc_cfg.timeouts:
+            args.timeout = doc_cfg.timeouts["ocr"]
+        if "chatgpt_response" in doc_cfg.timeouts:
+            args.chatgpt_timeout = doc_cfg.timeouts["chatgpt_response"]
 
     prompt_text = None
     if args.to_chatgpt:
+        if not args.prompt_file:
+            logger.error(
+                "--to-chatgpt requires --prompt-file or --type to specify a prompt template."
+            )
+            return 1
         try:
             prompt_text = load_prompt(args.prompt_file)
         except AkharaOCRError as e:
@@ -217,15 +221,7 @@ async def run(args: argparse.Namespace) -> int:
                 # Validate the JSON block before saving it - if the model's
                 # copy came back malformed, better to surface that now with
                 # a clear error than silently write broken JSON to disk.
-                try:
-                    json.loads(json_text)
-                except json.JSONDecodeError as e:
-                    logger.error(
-                        "ChatGPT's JSON block for %s did not parse (%s) - saving it "
-                        "anyway for inspection, but check it by hand.",
-                        path.name,
-                        e,
-                    )
+                if not validate_json_block(json_text, path.name):
                     exit_code = 1
 
                 print(f"\n===== {path.name} =====")

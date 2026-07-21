@@ -11,3 +11,10 @@ ocr_results/
 .ruff_cache/
 logs/
 photo/
+test-results/
+playwright-report/
+
+# Junk / one-off files that should never be committed
+repomix-output.xml
+*.patch
+task.md

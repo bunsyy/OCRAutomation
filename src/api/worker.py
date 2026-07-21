@@ -34,6 +34,7 @@ from pathlib import Path
 
 from akhara_ocr.automation import AkharaOCRClient, AkharaOCRError
 from akhara_ocr.chatgpt import ChatGPTClient, ChatGPTError
+from akhara_ocr.config import CONFIG, DOCUMENT_TYPES
 
 from .config import API_SETTINGS
 
@@ -50,12 +51,17 @@ class ScanJob:
     image_path: Path
     prompt_text: str
     future: asyncio.Future = field(repr=False)
+    doc_type: str | None = None  # Used to apply per-type timeouts
 
 
 class BrowserWorker:
     """
     Owns the single long-lived browser pair and processes jobs off a queue.
     Call `start()` once at app startup and `stop()` at shutdown.
+
+    Self-healing: if the browser crashes mid-job (TargetClosed, OOM, etc.),
+    the worker detects it, tears down both clients, relaunches them, and
+    continues draining the queue rather than failing all subsequent jobs.
     """
 
     def __init__(self) -> None:
@@ -67,15 +73,34 @@ class BrowserWorker:
 
     async def start(self) -> None:
         logger.info("Starting shared browser worker")
+        await self._launch_clients()
+        self._worker_task = asyncio.create_task(self._run())
+        self._started = True
+        logger.info("Browser worker ready")
+
+    async def _launch_clients(self) -> None:
+        """Create and start both browser clients. Called at startup and on self-heal."""
         self._ocr_client = AkharaOCRClient()
         await self._ocr_client.start()
 
         self._chatgpt_client = ChatGPTClient()
         await self._chatgpt_client.start()
 
-        self._worker_task = asyncio.create_task(self._run())
-        self._started = True
-        logger.info("Browser worker ready")
+    async def _teardown_clients(self) -> None:
+        """Close both browser clients, ignoring errors during teardown."""
+        if self._ocr_client is not None:
+            try:
+                await self._ocr_client.close()
+            except Exception:
+                pass
+            self._ocr_client = None
+
+        if self._chatgpt_client is not None:
+            try:
+                await self._chatgpt_client.close()
+            except Exception:
+                pass
+            self._chatgpt_client = None
 
     async def stop(self) -> None:
         logger.info("Stopping browser worker")
@@ -85,17 +110,19 @@ class BrowserWorker:
                 await self._worker_task
             except asyncio.CancelledError:
                 pass
-        if self._ocr_client is not None:
-            await self._ocr_client.close()
-        if self._chatgpt_client is not None:
-            await self._chatgpt_client.close()
+        await self._teardown_clients()
         self._started = False
 
     @property
     def queue_depth(self) -> int:
         return self._queue.qsize()
 
-    def submit_job(self, image_path: Path, prompt_text: str) -> asyncio.Future:
+    def submit_job(
+        self,
+        image_path: Path,
+        prompt_text: str,
+        doc_type: str | None = None,
+    ) -> asyncio.Future:
         """
         Enqueue a job and return its Future immediately. Raises WorkerError
         (caller should turn this into a 503) if the queue is already full
@@ -110,6 +137,7 @@ class BrowserWorker:
             image_path=image_path,
             prompt_text=prompt_text,
             future=future,
+            doc_type=doc_type,
         )
         try:
             self._queue.put_nowait(job)
@@ -120,27 +148,82 @@ class BrowserWorker:
             ) from e
         return future
 
+    def _apply_per_type_timeouts(self, doc_type: str | None) -> None:
+        """
+        Update the shared clients' timeout attributes to reflect the
+        per-document-type overrides configured in config.yaml.
+        Falls back to global CONFIG.settings values when no override exists.
+        """
+        if self._ocr_client is None or self._chatgpt_client is None:
+            return
+
+        # Global fallbacks
+        ocr_timeout = CONFIG.settings.ocr_timeout_ms
+        chatgpt_timeout = CONFIG.settings.chatgpt_response_timeout_ms
+
+        if doc_type is not None:
+            doc_cfg = DOCUMENT_TYPES.get(doc_type)
+            if doc_cfg is not None:
+                ocr_timeout = doc_cfg.timeouts.get("ocr", ocr_timeout)
+                chatgpt_timeout = doc_cfg.timeouts.get("chatgpt_response", chatgpt_timeout)
+
+        self._ocr_client.ocr_timeout_ms = ocr_timeout
+        self._chatgpt_client.response_timeout_ms = chatgpt_timeout
+
+    def _is_browser_crash(self, exc: Exception) -> bool:
+        """Return True if the exception indicates a dead browser connection."""
+        msg = str(exc).lower()
+        return any(
+            phrase in msg
+            for phrase in ("target closed", "connection closed", "browser has been closed")
+        )
+
     async def _run(self) -> None:
         """Background loop: pulls one job at a time, runs it, resolves its future."""
-        assert self._ocr_client is not None
-        assert self._chatgpt_client is not None
-
         while True:
             job = await self._queue.get()
             try:
                 logger.info("Processing job %s (%s)", job.job_id, job.image_path.name)
+                assert self._ocr_client is not None
+                assert self._chatgpt_client is not None
+
+                self._apply_per_type_timeouts(job.doc_type)
+
                 ocr_text = await self._ocr_client.scan_image(job.image_path)
                 result = await self._chatgpt_client.ask(job.prompt_text, ocr_text)
                 if not job.future.cancelled():
                     job.future.set_result({"ocr_text": ocr_text, **result})
+
             except (AkharaOCRError, ChatGPTError) as e:
                 logger.error("Job %s failed: %s", job.job_id, e)
+                if self._is_browser_crash(e):
+                    logger.warning(
+                        "Browser crash detected on job %s — attempting self-heal", job.job_id
+                    )
+                    await self._teardown_clients()
+                    try:
+                        await self._launch_clients()
+                        logger.info("Browser worker self-healed successfully")
+                    except Exception as heal_exc:
+                        logger.exception("Self-heal failed: %s", heal_exc)
                 if not job.future.cancelled():
                     job.future.set_exception(WorkerError(str(e)))
+
             except Exception as e:  # noqa: BLE001 - must not let one bad job kill the worker loop
                 logger.exception("Job %s failed unexpectedly", job.job_id)
+                if self._is_browser_crash(e):
+                    logger.warning(
+                        "Browser crash detected on job %s — attempting self-heal", job.job_id
+                    )
+                    await self._teardown_clients()
+                    try:
+                        await self._launch_clients()
+                        logger.info("Browser worker self-healed successfully")
+                    except Exception as heal_exc:
+                        logger.exception("Self-heal failed: %s", heal_exc)
                 if not job.future.cancelled():
                     job.future.set_exception(WorkerError(f"Unexpected error: {e}"))
+
             finally:
                 self._queue.task_done()
 

@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.11", "3.12"]
 
     steps:
       - uses: actions/checkout@v4
@@ -23,11 +23,11 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -e ".[dev]"
+          pip install -e ".[api,dev]"
           playwright install --with-deps chromium
 
       - name: Lint
         run: ruff check src tests
 
       - name: Run tests
-        run: pytest -v
+        run: pytest -v -m "not e2e"

@@ -38,6 +38,7 @@ from playwright.async_api import (
 )
 
 from .config import CONFIG
+from .utils import dump_debug_html
 
 logger = logging.getLogger("akhara_ocr.chatgpt")
 
@@ -60,11 +61,13 @@ class ChatGPTClient:
     def __init__(
         self,
         headless: bool = True,
+        base_url: str = CONFIG.chatgpt.BASE_URL,
         navigation_timeout_ms: int = CONFIG.settings.chatgpt_navigation_timeout_ms,
         response_timeout_ms: int = CONFIG.settings.chatgpt_response_timeout_ms,
         slow_mo_ms: int = CONFIG.settings.slow_mo_ms,
     ) -> None:
         self.headless = headless
+        self.base_url = base_url
         self.navigation_timeout_ms = navigation_timeout_ms
         self.response_timeout_ms = response_timeout_ms
         self.slow_mo_ms = slow_mo_ms
@@ -102,13 +105,13 @@ class ChatGPTClient:
         # Copy button) requires clipboard access.
         await self._context.grant_permissions(
             ["clipboard-read", "clipboard-write"],
-            origin=CONFIG.chatgpt.BASE_URL.rstrip("/"),
+            origin=self.base_url.rstrip("/"),
         )
         self._page = await self._context.new_page()
         self._page.set_default_timeout(self.navigation_timeout_ms)
 
         await self._page.goto(
-            CONFIG.chatgpt.BASE_URL,
+            self.base_url,
             wait_until="domcontentloaded",
             timeout=self.navigation_timeout_ms,
         )
@@ -116,7 +119,7 @@ class ChatGPTClient:
         # settle before we inspect where we actually ended up.
         await self._page.wait_for_timeout(1_000)
         landed_url = self._page.url
-        logger.info("Landed on %s after navigating to %s", landed_url, CONFIG.chatgpt.BASE_URL)
+        logger.info("Landed on %s after navigating to %s", landed_url, self.base_url)
 
         if "chatgpt.com" not in landed_url or "/auth" in landed_url or "login" in landed_url:
             # We were actually redirected off the chat page to a distinct
@@ -164,11 +167,7 @@ class ChatGPTClient:
                 CONFIG.chatgpt.PROMPT_TEXTBOX, timeout=self.navigation_timeout_ms
             )
         except PlaywrightTimeoutError as e:
-            html = await self._page.content()
-            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            (log_dir / "chatgpt_textbox_error.html").write_text(html, encoding="utf-8")
-            logger.error("Dumped ChatGPT HTML to logs/chatgpt_textbox_error.html")
+            await dump_debug_html(self._page, "chatgpt_textbox_error.html")
             raise ChatGPTError(
                 f"Prompt textbox never appeared (currently on {self._page.url}) - "
                 f"the logged-out flow may have changed. HTML dumped to logs. "
@@ -205,7 +204,7 @@ class ChatGPTClient:
         # Fresh chat each call, so prior turns in this session don't bleed
         # into context for the next document.
         await page.goto(
-            CONFIG.chatgpt.BASE_URL,
+            self.base_url,
             wait_until="domcontentloaded",
             timeout=self.navigation_timeout_ms,
         )
@@ -268,9 +267,9 @@ class ChatGPTClient:
                 
             log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
-            (log_dir / "chatgpt_format_error.html").write_text(html, encoding="utf-8")
             (log_dir / "chatgpt_format_error.txt").write_text(text_content or "", encoding="utf-8")
-            logger.error("Dumped ChatGPT HTML and text to logs/chatgpt_format_error.*")
+            await dump_debug_html(page, "chatgpt_format_error.html")
+            logger.error("Dumped ChatGPT text to logs/chatgpt_format_error.txt")
             
             raise ChatGPTError(
                 f"ChatGPT response did not finish within {self.response_timeout_ms}ms "
@@ -302,4 +301,16 @@ class ChatGPTClient:
             len(markdown_text),
             len(json_text),
         )
+
+        # Log the final ChatGPT response before exit
+        import json
+        log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        response_log = log_dir / "chatgpt_response.json"
+        response_log.write_text(
+            json.dumps({"markdown": markdown_text, "json": json_text}, indent=2, ensure_ascii=False),
+            encoding="utf-8"
+        )
+        logger.info("Logged ChatGPT response to logs/chatgpt_response.json")
+
         return {"markdown": markdown_text, "json": json_text}

@@ -19,6 +19,7 @@ from playwright.async_api import (
 )
 
 from .config import CONFIG
+from .utils import dump_debug_html
 
 logger = logging.getLogger("akhara_ocr")
 
@@ -49,6 +50,7 @@ class AkharaOCRClient:
     def __init__(
         self,
         headless: bool = CONFIG.settings.headless,
+        base_url: str = CONFIG.akhara.BASE_URL,
         default_timeout_ms: int = CONFIG.settings.default_timeout_ms,
         ocr_timeout_ms: int = CONFIG.settings.ocr_timeout_ms,
         slow_mo_ms: int = CONFIG.settings.slow_mo_ms,
@@ -57,6 +59,7 @@ class AkharaOCRClient:
         post_select_wait_ms: int = CONFIG.settings.post_select_wait_ms,
     ) -> None:
         self.headless = headless
+        self.base_url = base_url
         self.default_timeout_ms = default_timeout_ms
         self.ocr_timeout_ms = ocr_timeout_ms
         self.slow_mo_ms = slow_mo_ms
@@ -120,13 +123,13 @@ class AkharaOCRClient:
         assert self._page is not None
         page = self._page
 
-        logger.info("Navigating to %s", CONFIG.akhara.BASE_URL)
+        logger.info("Navigating to %s", self.base_url)
         # "networkidle" waits for a stretch of zero network activity, which
         # many sites (analytics beacons, polling, websockets) never fully
         # reach - causing spurious timeouts even once the page is usable.
         # "domcontentloaded" + waiting for a real element is more reliable.
         await page.goto(
-            CONFIG.akhara.BASE_URL,
+            self.base_url,
             wait_until="domcontentloaded",
             timeout=self.navigation_timeout_ms,
         )
@@ -182,7 +185,7 @@ class AkharaOCRClient:
 
         # If we're looking at a previous result screen, reset first.
         logger.info(f"Checking if '{CONFIG.akhara.RESCAN_BUTTON}' is present")
-        if await page.locator(f"text={CONFIG.akhara.RESCAN_BUTTON}").count() > 0:
+        if await page.locator(f"text={CONFIG.akhara.RESCAN_BUTTON}").is_visible():
             logger.info(f"Clicking '{CONFIG.akhara.RESCAN_BUTTON}'")
             await page.click(f"text={CONFIG.akhara.RESCAN_BUTTON}")
             logger.info(f"Waiting for '{CONFIG.akhara.START_SCAN_BUTTON}' to appear")
@@ -209,11 +212,7 @@ class AkharaOCRClient:
             file_chooser = await fc_info.value
             await file_chooser.set_files(str(image_path))
         except PlaywrightTimeoutError as e:
-            html = await page.content()
-            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            (log_dir / "akhara_modal_error.html").write_text(html, encoding="utf-8")
-            logger.error("Dumped Akhara HTML to logs/akhara_modal_error.html")
+            await dump_debug_html(page, "akhara_modal_error.html")
             raise AkharaOCRError(f"Could not open file chooser for {image_path.name}. HTML dumped. Error: {e}") from e
 
         logger.info("Waiting up to %dms for OCR to complete (polling textarea)", self.ocr_timeout_ms)
@@ -247,22 +246,14 @@ class AkharaOCRClient:
                 timeout=self.ocr_timeout_ms,
             )
         except PlaywrightTimeoutError as e:
-            html = await page.content()
-            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            (log_dir / "akhara_ocr_timeout.html").write_text(html, encoding="utf-8")
-            logger.error("Dumped Akhara HTML to logs/akhara_ocr_timeout.html")
+            await dump_debug_html(page, "akhara_ocr_timeout.html")
             raise AkharaOCRError(f"OCR did not finish within {self.ocr_timeout_ms}ms. HTML dumped.") from e
 
         logger.info(f"Clicking copy button: '{CONFIG.akhara.COPY_BUTTON}'")
         try:
             await page.click(f"text={CONFIG.akhara.COPY_BUTTON}", timeout=self.default_timeout_ms)
         except PlaywrightTimeoutError as e:
-            html = await page.content()
-            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            (log_dir / "akhara_copy_error.html").write_text(html, encoding="utf-8")
-            logger.error("Dumped Akhara HTML to logs/akhara_copy_error.html")
+            await dump_debug_html(page, "akhara_copy_error.html")
             raise AkharaOCRError(
                 f"Copy button never appeared for {image_path.name} "
                 f"- OCR may not have finished. HTML dumped."

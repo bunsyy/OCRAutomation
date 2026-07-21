@@ -1,0 +1,39 @@
+name: Canary (Live Site)
+
+# Runs nightly to verify the real akhara.online and chatgpt.com DOM
+# haven't changed in ways that break our selectors.
+# Failures here mean "something on the live site changed" — they do NOT
+# gate any pull request.
+on:
+  schedule:
+    - cron: "0 1 * * *"  # 01:00 UTC daily
+  workflow_dispatch:      # Allow manual trigger from the GitHub UI
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev]"
+          playwright install --with-deps chromium
+
+      - name: Run live canary tests
+        run: pytest -v -m e2e --tracing=on
+        continue-on-error: true   # Never fail the workflow; just report
+
+      - name: Upload Playwright traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: test-results/
+          retention-days: 7

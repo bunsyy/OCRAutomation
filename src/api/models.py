@@ -23,6 +23,7 @@ from sqlalchemy import (
     Integer,
     String,
     func,
+    Index,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -109,3 +110,8 @@ class UsageRecord(Base):
     # capacity planning - not used for billing.
     duration_ms: Mapped[int] = mapped_column(Integer)
     succeeded: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    __table_args__ = (
+        Index("ix_usage_records_customer_succeeded_created", "customer_id", "succeeded", "created_at"),
+    )
+

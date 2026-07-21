@@ -25,14 +25,10 @@ from .db import get_db
 from .models import ApiKey, Customer
 from .quota import check_quota, record_usage
 from .worker import WorkerError, worker
+from akhara_ocr.config import DOCUMENT_TYPES, _ROOT_DIR
 
 logger = logging.getLogger("api.main")
 
-PROMPT_DIR = Path(__file__).resolve().parent.parent.parent / "prompts"
-DEFAULT_PROMPT_FILE = PROMPT_DIR / "prompt-chatgpt.md"
-TYPE_PROMPT_MAP = {
-    "gasoline-price": "gasoline-accouncement-chatgpt-prompt.md",
-}
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
@@ -88,17 +84,24 @@ async def scan(
         )
 
     if type is not None:
-        if type not in TYPE_PROMPT_MAP:
+        if type not in DOCUMENT_TYPES:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
                     f"Unknown type '{type}'. Available types: "
-                    f"{', '.join(TYPE_PROMPT_MAP.keys())}"
+                    f"{', '.join(DOCUMENT_TYPES.keys())}"
                 ),
             )
-        prompt_file = PROMPT_DIR / TYPE_PROMPT_MAP[type]
+        doc_cfg = DOCUMENT_TYPES[type]
+        prompt_file = _ROOT_DIR / doc_cfg.prompt
     else:
-        prompt_file = DEFAULT_PROMPT_FILE
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"A document 'type' is required. Available types: "
+                f"{', '.join(DOCUMENT_TYPES.keys())}"
+            ),
+        )
 
     if not prompt_file.exists():
         # Config/deployment error, not a customer error - 500 not 400.
@@ -118,7 +121,7 @@ async def scan(
     succeeded = False
     try:
         try:
-            future = worker.submit_job(tmp_path, prompt_text)
+            future = worker.submit_job(tmp_path, prompt_text, doc_type=type)
         except WorkerError as e:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)

@@ -9,15 +9,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-
-def _env_int(name: str, default: int) -> int:
-    raw = os.getenv(name)
-    if raw is None or raw == "":
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        return default
+# Re-use the same env-parsing helpers from the core config to avoid duplication.
+from akhara_ocr.config import _env_int  # noqa: F401 (exported for potential external use)
 
 
 @dataclass(frozen=True)
