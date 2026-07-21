@@ -1,25 +1,39 @@
 [project]
 name = "akhara-ocr-automation"
-version = "0.1.0"
-description = "Automates uploading images to akhara.online and extracting OCR text"
+version = "0.3.0"
+description = "Automate akhara.online OCR + ChatGPT conversion, with an optional subscription API service"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-    "playwright>=1.44.0",
+    "playwright>=1.45",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
+api = [
+    "fastapi>=0.111",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "python-multipart>=0.0.9",
+]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
+    "pytest-playwright>=0.5",
     "ruff>=0.4",
     "black>=24.0",
     "python-dotenv>=1.0",
 ]
+ui = [
+    "gradio>=4.0",
+]
 
 [project.scripts]
 akhara-ocr = "akhara_ocr.cli:main"
+akhara-ocr-ui = "akhara_ocr.app:main"
 
 [build-system]
 requires = ["setuptools>=68.0"]
@@ -31,14 +45,17 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+    "e2e: hits the real site; run manually or on schedule, not in PR CI",
+]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.black]
 line-length = 100
-target-version = ["py310"]
+target-version = ["py311"]

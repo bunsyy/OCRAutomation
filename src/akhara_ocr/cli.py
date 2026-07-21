@@ -30,7 +30,8 @@ from pathlib import Path
 
 from .automation import AkharaOCRClient, AkharaOCRError
 from .chatgpt import ChatGPTClient, ChatGPTError
-from .config import SETTINGS
+from .config import CONFIG, DOCUMENT_TYPES, _ROOT_DIR
+from .utils import validate_json_block
 
 logger = logging.getLogger("akhara_ocr")
 
@@ -45,27 +46,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--glob", dest="glob_pattern", help="Glob pattern, e.g. 'photos/*.jpg'.")
     parser.add_argument(
         "--output-dir",
-        default=SETTINGS.output_dir,
-        help=f"Directory to save output file(s) (default: {SETTINGS.output_dir}).",
+        default=CONFIG.settings.output_dir,
+        help=f"Directory to save output file(s) (default: {CONFIG.settings.output_dir}).",
     )
     parser.add_argument(
         "--no-save", action="store_true", help="Print only, don't write output files."
     )
     parser.add_argument("--headed", action="store_true", help="Show the browser window(s).")
     parser.add_argument(
-        "--slow-mo", type=int, default=SETTINGS.slow_mo_ms, help="Slow down each action (ms)."
+        "--slow-mo", type=int, default=CONFIG.settings.slow_mo_ms, help="Slow down each action (ms)."
     )
     parser.add_argument(
         "--timeout",
         type=int,
-        default=SETTINGS.ocr_timeout_ms,
-        help=f"Max ms to wait for OCR per image (default: {SETTINGS.ocr_timeout_ms}).",
+        default=CONFIG.settings.ocr_timeout_ms,
+        help=f"Max ms to wait for OCR per image (default: {CONFIG.settings.ocr_timeout_ms}).",
     )
     parser.add_argument(
         "--nav-timeout",
         type=int,
-        default=SETTINGS.navigation_timeout_ms,
-        help=f"Max ms to wait for page navigation (default: {SETTINGS.navigation_timeout_ms}).",
+        default=CONFIG.settings.navigation_timeout_ms,
+        help=f"Max ms to wait for page navigation (default: {CONFIG.settings.navigation_timeout_ms}).",
     )
     parser.add_argument(
         "--to-chatgpt",
@@ -76,14 +77,26 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--prompt-file",
-        default=SETTINGS.prompt_file,
-        help=f"Prompt file to prepend before the OCR text (default: {SETTINGS.prompt_file}).",
+        default=None,
+        help="Prompt file to prepend before the OCR text. Required when using --to-chatgpt without --type.",
+    )
+    parser.add_argument(
+        "--type",
+        choices=list(DOCUMENT_TYPES.keys()),
+        help=(
+            f"Type of document (one of: {', '.join(DOCUMENT_TYPES.keys())}). "
+            "Automatically selects the prompt file, enables ChatGPT processing, "
+            "and applies per-type OCR/response timeouts."
+        ),
     )
     parser.add_argument(
         "--chatgpt-timeout",
         type=int,
-        default=SETTINGS.chatgpt_response_timeout_ms,
-        help=f"Max ms to wait for a ChatGPT reply (default: {SETTINGS.chatgpt_response_timeout_ms}).",
+        default=CONFIG.settings.chatgpt_response_timeout_ms,
+        help=(
+            f"Max ms to wait for a ChatGPT reply "
+            f"(default: {CONFIG.settings.chatgpt_response_timeout_ms})."
+        ),
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
     return parser
@@ -126,8 +139,24 @@ async def run(args: argparse.Namespace) -> int:
         logger.error("No valid image paths given. Pass images as arguments or use --glob.")
         return 1
 
+    # Apply per-type settings when --type is given.
+    if args.type:
+        doc_cfg = DOCUMENT_TYPES[args.type]  # choices= already validated this
+        args.to_chatgpt = True
+        args.prompt_file = str(_ROOT_DIR / doc_cfg.prompt)
+        # Override timeouts with per-type values when present
+        if "ocr" in doc_cfg.timeouts:
+            args.timeout = doc_cfg.timeouts["ocr"]
+        if "chatgpt_response" in doc_cfg.timeouts:
+            args.chatgpt_timeout = doc_cfg.timeouts["chatgpt_response"]
+
     prompt_text = None
     if args.to_chatgpt:
+        if not args.prompt_file:
+            logger.error(
+                "--to-chatgpt requires --prompt-file or --type to specify a prompt template."
+            )
+            return 1
         try:
             prompt_text = load_prompt(args.prompt_file)
         except AkharaOCRError as e:
@@ -192,15 +221,7 @@ async def run(args: argparse.Namespace) -> int:
                 # Validate the JSON block before saving it - if the model's
                 # copy came back malformed, better to surface that now with
                 # a clear error than silently write broken JSON to disk.
-                try:
-                    json.loads(json_text)
-                except json.JSONDecodeError as e:
-                    logger.error(
-                        "ChatGPT's JSON block for %s did not parse (%s) - saving it "
-                        "anyway for inspection, but check it by hand.",
-                        path.name,
-                        e,
-                    )
+                if not validate_json_block(json_text, path.name):
                     exit_code = 1
 
                 print(f"\n===== {path.name} =====")

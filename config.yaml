@@ -1,0 +1,115 @@
+# Akhara OCR Automation - Main Configuration
+# All runtime configuration lives here. Edit this file to add document types,
+# change prompt paths, or adjust output directories without touching Python code.
+
+# ---------------------------------------------------------------------------
+# Document types
+# Each entry maps a user-facing key to the prompt template file that will be
+# sent to ChatGPT together with the raw OCR text.
+# ---------------------------------------------------------------------------
+document_types:
+  gasoline-price:
+    label: "Gasoline Price Announcement"
+    prompt: "prompts/gas-price-announcement.md"
+    output_subdir: "gas_price"     # inside ocr_results/ and photo/
+    photo_subdir: "gas_price"      # inside photo/
+    timeouts:
+      ocr: 60000             # 60s - single-page announcement
+      chatgpt_response: 60000      # 60s - short structured output
+
+  cambodia-trade-statistics:
+    label: "Cambodia Trade Statistics Report"
+    prompt: "prompts/cambodia-trade-statistics-report.md"
+    output_subdir: "trade_statistics"
+    photo_subdir: "trade_statistics"
+    timeouts:
+      ocr: 180000            # 180s - multi-page complex report
+      chatgpt_response: 600000     # 300s - long multi-country table output
+
+# ---------------------------------------------------------------------------
+# Timeouts (in milliseconds)
+# Defaults used when a document type does not specify its own override.
+# ---------------------------------------------------------------------------
+timeouts:
+  # --- Akhara OCR site ---
+  ocr: 90000             # How long to wait for OCR text to appear
+  modal_settle: 400      # Brief pause after modal opens before interacting
+  post_select_wait: 15000
+
+  # --- General browser/navigation ---
+  default: 15000
+  navigation: 30000
+
+  # --- ChatGPT ---
+  chatgpt_response: 120000   # Fallback if no per-type override is set
+  chatgpt_navigation: 30000
+
+# ---------------------------------------------------------------------------
+# Output paths (relative to project root)
+# ---------------------------------------------------------------------------
+paths:
+  ocr_results: "ocr_results"
+  photos: "photo"
+  logs: "logs"
+  prompts: "prompts"
+
+# ---------------------------------------------------------------------------
+# Akhara OCR site - UI text labels
+# The site is in Khmer. Update these if the site copy changes.
+# ---------------------------------------------------------------------------
+akhara:
+  base_url: "https://akhara.online/"
+
+  # Landing / login page
+  continue_as_guest: "បន្តប្រើប្រាស់ជាភ្ញៀវ"
+
+  # Bottom nav bar
+  nav_ocr_tab: "OCR"
+
+  # OCR page
+  start_scan_button: "ចាប់ផ្ដើមស្កេន OCR"
+
+  # Modal: choose source
+  source_document: "ស្រង់ឯកសារ"   # Extract from document
+  source_image: "រូបភាព"           # Image
+  source_camera: "ថតរូប"           # Take photo
+  modal_cancel: "បោះបង់"           # Cancel
+
+  # Post-scan actions
+  rescan_button: "ចាប់ផ្ដើម OCR ថ្មី"  # Start new OCR
+  copy_button: "ចម្លង"                  # Copy
+  proofread_button: "ពិនិត្យអក្ខរាវិរុទ្ធ" # Proofread spelling
+
+  # Generic
+  textarea: "textarea"
+
+# ---------------------------------------------------------------------------
+# ChatGPT - CSS selectors and UI text
+# Update these if ChatGPT changes their DOM structure.
+# ---------------------------------------------------------------------------
+chatgpt:
+  base_url: "https://chatgpt.com/"
+
+  # Text of the "Stay logged out" interstitial link (if shown)
+  stay_logged_out_text: "Stay logged out"
+
+  # Prompt input box - multiple fallback selectors, tried left to right.
+  # NOTE: ChatGPT renders a HIDDEN <textarea> (display:none) AND a visible
+  # <div contenteditable> with the same aria-label. We must target the div.
+  # 1. The contenteditable div by id (most reliable visible element)
+  # 2. aria-label on a div/contenteditable (never on hidden textarea)
+  # 3. Explicit non-hidden textarea fallback
+  prompt_textbox: "#prompt-textarea, div[contenteditable='true'][aria-label='Chat with ChatGPT'], textarea[aria-label='Chat with ChatGPT']:not([style*='display: none'])"
+
+  # Send and stop buttons
+  send_button: "button[data-testid='send-button'], button[data-composer-submit], button[aria-label='Send message']"
+  stop_button: "button[data-testid='stop-button'], button[aria-label='Stop generating']"
+
+  # Assistant message container
+  assistant_message: "[data-message-author-role='assistant']"
+
+  # Copy button inside each fenced code block
+  code_block_copy_button: "button[aria-label='Copy']"
+
+  # Turn-level copy button (fallback)
+  copy_response_button: "button[data-testid='copy-turn-action-button']"

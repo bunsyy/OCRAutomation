@@ -1,0 +1,4399 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+.agents/
+  AGENTS.md
+.github/
+  workflows/
+    ci.yml
+alembic/
+  versions/
+    358301abc622_initial_schema.py
+  env.py
+  script.py.mako
+examples/
+  basic_usage.py
+prompts/
+  cambodia-trade-statistics-report.md
+  gas-price-announcement.md
+src/
+  akhara_ocr/
+    __init__.py
+    app.py
+    automation.py
+    chatgpt.py
+    cli.py
+    config.py
+  api/
+    __init__.py
+    admin_cli.py
+    auth.py
+    config.py
+    db.py
+    main.py
+    models.py
+    quota.py
+    worker.py
+tests/
+  test_cli.py
+  test_config.py
+.env.example
+.gitignore
+0001.patch
+alembic.ini
+config.yaml
+docker-compose.yml
+Dockerfile
+Makefile
+pyproject.toml
+README.md
+repomix-output.xml
+requirements-dev.txt
+requirements.txt
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path=".agents/AGENTS.md">
+# Agent Rules and Guidelines
+
+## Enforce Module Execution for Python
+
+**Rule:** 
+You must ALWAYS use the module execution format (`python3 -m <module>`) or absolute virtual environment execution (`.venv/bin/python -m <module>`) when running Python scripts, CLI tools, or testing frameworks. 
+
+**DO NOT** execute naked entrypoints (e.g., `akhara-ocr`, `pytest`, `uvicorn`). 
+**DO** execute them as modules (e.g., `.venv/bin/python -m akhara_ocr.cli`, `.venv/bin/python -m pytest`, `.venv/bin/python -m uvicorn`).
+
+**Reason:**
+This guarantees the execution uses the correct Python interpreter (the local `.venv`) and avoids `$PATH` resolution errors (like `command not found`) or dependency issues.
+
+## Expected Workflow
+
+When the user asks to run or test a script, follow these mappings:
+1. **CLI Execution**: Instead of `akhara-ocr photo.jpg`, use `.venv/bin/python -m akhara_ocr.cli photo.jpg`.
+2. **Gradio UI**: Instead of `akhara-ocr-ui`, use `.venv/bin/python -m akhara_ocr.app`.
+3. **Tests**: Instead of `make test` or `pytest`, use `.venv/bin/python -m pytest tests`.
+4. **FastAPI**: Instead of `uvicorn api.main:app`, use `.venv/bin/python -m uvicorn api.main:app`.
+5. **Admin CLI**: Use `.venv/bin/python -m api.admin_cli <command>`.
+</file>
+
+<file path=".github/workflows/ci.yml">
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev]"
+          playwright install --with-deps chromium
+
+      - name: Lint
+        run: ruff check src tests
+
+      - name: Run tests
+        run: pytest -v
+</file>
+
+<file path="alembic/versions/358301abc622_initial_schema.py">
+"""initial schema
+
+Revision ID: 358301abc622
+Revises:
+Create Date: 2026-07-20
+
+"""
+from __future__ import annotations
+
+from typing import Sequence, Union
+
+import sqlalchemy as sa
+from alembic import op
+from sqlalchemy.dialects import postgresql
+
+revision: str = "358301abc622"
+down_revision: Union[str, None] = None
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+
+def upgrade() -> None:
+    plan_tier = postgresql.ENUM("free", "starter", "pro", name="plan_tier")
+    plan_tier.create(op.get_bind())
+
+    op.create_table(
+        "customers",
+        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column("email", sa.String(320), nullable=False),
+        sa.Column("plan", plan_tier, nullable=False, server_default="free"),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("is_active", sa.Boolean, nullable=False, server_default=sa.true()),
+    )
+    op.create_index("ix_customers_email", "customers", ["email"], unique=True)
+
+    op.create_table(
+        "api_keys",
+        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column(
+            "customer_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("customers.id"),
+            nullable=False,
+        ),
+        sa.Column("key_hash", sa.String(64), nullable=False),
+        sa.Column("key_prefix", sa.String(8), nullable=False),
+        sa.Column("label", sa.String(255), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+    )
+    op.create_index("ix_api_keys_customer_id", "api_keys", ["customer_id"])
+    op.create_index("ix_api_keys_key_hash", "api_keys", ["key_hash"], unique=True)
+
+    op.create_table(
+        "usage_records",
+        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column(
+            "customer_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("customers.id"),
+            nullable=False,
+        ),
+        sa.Column(
+            "api_key_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("api_keys.id"),
+            nullable=False,
+        ),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("duration_ms", sa.Integer, nullable=False),
+        sa.Column("succeeded", sa.Boolean, nullable=False, server_default=sa.true()),
+    )
+    op.create_index("ix_usage_records_customer_id", "usage_records", ["customer_id"])
+    op.create_index("ix_usage_records_api_key_id", "usage_records", ["api_key_id"])
+    op.create_index("ix_usage_records_created_at", "usage_records", ["created_at"])
+
+
+def downgrade() -> None:
+    op.drop_table("usage_records")
+    op.drop_table("api_keys")
+    op.drop_table("customers")
+    postgresql.ENUM(name="plan_tier").drop(op.get_bind())
+</file>
+
+<file path="alembic/env.py">
+from __future__ import annotations
+
+import asyncio
+from logging.config import fileConfig
+
+from alembic import context
+from sqlalchemy.ext.asyncio import async_engine_from_config
+
+from api.config import API_SETTINGS
+from api.models import Base
+
+config = context.config
+if config.config_file_name is not None:
+    fileConfig(config.config_file_name)
+
+config.set_main_option("sqlalchemy.url", API_SETTINGS.database_url)
+
+target_metadata = Base.metadata
+
+
+def run_migrations_offline() -> None:
+    url = config.get_main_option("sqlalchemy.url")
+    context.configure(
+        url=url,
+        target_metadata=target_metadata,
+        literal_binds=True,
+        dialect_opts={"paramstyle": "named"},
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+def do_run_migrations(connection) -> None:
+    context.configure(connection=connection, target_metadata=target_metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+async def run_migrations_online() -> None:
+    connectable = async_engine_from_config(
+        config.get_section(config.config_ini_section, {}),
+        prefix="sqlalchemy.",
+    )
+    async with connectable.connect() as connection:
+        await connection.run_sync(do_run_migrations)
+    await connectable.dispose()
+
+
+if context.is_offline_mode():
+    run_migrations_offline()
+else:
+    asyncio.run(run_migrations_online())
+</file>
+
+<file path="alembic/script.py.mako">
+${message}
+
+Revision ID: ${up_revision}
+Revises: ${down_revision | comma,n}
+Create Date: ${create_date}
+
+"""
+from typing import Sequence, Union
+
+from alembic import op
+import sqlalchemy as sa
+${imports if imports else ""}
+
+revision: str = ${repr(up_revision)}
+down_revision: Union[str, None] = ${repr(down_revision)}
+branch_labels: Union[str, Sequence[str], None] = ${repr(branch_labels)}
+depends_on: Union[str, Sequence[str], None] = ${repr(depends_on)}
+
+
+def upgrade() -> None:
+    ${upgrades if upgrades else "pass"}
+
+
+def downgrade() -> None:
+    ${downgrades if downgrades else "pass"}
+</file>
+
+<file path="examples/basic_usage.py">
+"""
+Minimal example: scan two images in one browser session and print results.
+
+Run from the project root after installing the package:
+
+    python examples/basic_usage.py path/to/image1.jpg path/to/image2.png
+"""
+
+import asyncio
+import logging
+import sys
+
+from akhara_ocr import AkharaOCRClient, AkharaOCRError
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+
+
+async def main(image_paths: list[str]) -> None:
+    async with AkharaOCRClient(headless=True) as client:
+        for path in image_paths:
+            try:
+                text = await client.scan_image(path)
+            except AkharaOCRError as e:
+                print(f"Failed on {path}: {e}")
+                continue
+
+            print(f"\n===== {path} =====")
+            print(text)
+
+
+if __name__ == "__main__":
+    paths = sys.argv[1:]
+    if not paths:
+        print("Usage: python examples/basic_usage.py <image1> [image2 ...]")
+        sys.exit(1)
+    asyncio.run(main(paths))
+</file>
+
+<file path="prompts/cambodia-trade-statistics-report.md">
+# Prompt: Extract Cambodia Customs Trade Statistics (Markdown + JSON)
+
+You are given a scanned image of a report from Cambodia's General Department of Customs and Excise (អគ្គនាយកដ្ឋានគយនិងរដ្ឋាករកម្ពុជា) showing trade statistics by partner country. Extract the table and output it in **two separate, clearly delimited formats** so each can be copied independently.
+
+## Table structure to expect
+
+- ល.រ (rank) — blank/null for the សរុប (Total) and ផ្សេងៗ (Others) rows
+- ប្រទេសដៃគូ (partner country) — keep Khmer names exactly as printed, do not translate or transliterate
+- Two time-period blocks, each with 5 sub-columns:
+  - នាំចេញ = export
+  - នាំចូល = import
+  - ផលធៀប (%) = export/import ratio = 100 × export ÷ import
+  - តុល្យភាព = balance = export − import
+  - ទំហំ = total = export + import
+- Final block: បម្រែបម្រួល (%) = year-over-year % change, for នាំចេញ / នាំចូល / ទំហំ only
+- Row order: សរុប (Total) always first, numbered rows in printed order, ផ្សេងៗ (Others) always last
+
+## Output 1 — Markdown table
+
+- Put it in a fenced code block labeled `markdown`
+- Keep Khmer text as-is
+- Right-align numeric columns, keep comma thousand-separators
+- Preserve negative signs on តុល្យភាព and any negative % changes
+
+## Output 2 — JSON
+
+- Put it in a **separate** fenced code block labeled `json`
+- All numbers as real numeric types — strip commas and `%` signs (`"1,986,792"` → `-1986792` if negative, `"87.8%"` → `87.8`)
+- Use this schema exactly:
+
+```json
+{
+  "report_title": "string",
+  "period_1_label": "string",
+  "period_2_label": "string",
+  "rows": [
+    {
+      "rank": number | null,
+      "country_km": "string",
+      "is_summary_row": boolean,
+      "period_1": {
+        "export": number,
+        "import": number,
+        "ratio_percent": number,
+        "balance": number,
+        "total": number
+      },
+      "period_2": {
+        "export": number,
+        "import": number,
+        "ratio_percent": number,
+        "balance": number,
+        "total": number
+      },
+      "change_percent": {
+        "export": number,
+        "import": number,
+        "total": number
+      }
+    }
+  ]
+}
+```
+
+## Rules
+
+- **Both outputs are mandatory and both must be complete.** Producing a full JSON with an empty, partial, or header-only markdown table (or vice versa) is a failed response — never trade one off for the other.
+- **Extract every row, with no exceptions.** This report always has: 1 សរុប (Total) row + 20 numbered country rows + 1 ផ្សេងៗ (Others) row = 22 rows total.
+- Before finalizing, count three things and confirm they are all equal: rows visible in the image, rows in the markdown table, rows in the JSON `rows` array. If any count is off, fix it before answering — do not explain the mismatch instead of fixing it.
+- Build the markdown table first, fully. Then build the JSON from that same completed table (don't extract the two independently from the image).
+- Do not add any commentary, notes, or explanation outside the two code blocks.
+- If a cell is illegible, use `null` and flag it in a one-line note _after_ both code blocks (not inside them).
+- Double-check that `total = export + import` and `balance = export - import` for each row/period before finalizing — use this to catch OCR digit errors.
+</file>
+
+<file path="prompts/gas-price-announcement.md">
+You are given the OCR text of an official fuel price announcement from Cambodia's Ministry of Commerce.
+
+Your task is to output exactly two fenced code blocks:
+
+1. A Markdown code block containing all structured text and tables.
+2. A JSON code block containing the data import block.
+
+Follow these rules strictly.
+
+# 1. General
+
+- Produce ONLY the content described below — no explanations.
+- Preserve Khmer text exactly.
+- Fix OCR issues when they are obvious (broken lines, missing spaces, duplicate words).
+- Convert Khmer digits to Arabic digits ONLY for numeric values inside tables.
+- Keep descriptions in Khmer.
+
+# 2. Output sections
+
+Always output these sections in this exact order:
+
+1. ព័ត៌មានសេចក្តីជូនដំណឹង
+2. តម្លៃលក់រាយ
+3. តារាងថ្លៃលក់រាយប្រេងឥន្ធនៈ
+4. វិធានការរបស់រាជរដ្ឋាភិបាល
+5. សម្គាល់
+6. JSON Import Block (see Section 9)
+
+# 3. Announcement information
+
+Extract the following information:
+
+- Ministry (ក្រសួង)
+- Document number (លេខឯកសារ)
+- Document type (ប្រភេទឯកសារ)
+- Khmer date (កាលបរិច្ឆេទខ្មែរ)
+- Gregorian date (កាលបរិច្ឆេទគ្រិស្តសករាជ)
+- City (ទីកន្លែងចេញ)
+- Subject (កម្មវត្ថុ)
+- Effective start (ចាប់ផ្តើមអនុវត្ត)
+- Effective end (if present) (បញ្ចប់អនុវត្ត)
+- Official exchange rate (អត្រាប្តូរប្រាក់ផ្លូវការ)
+
+And output it as a table with this exact format:
+
+| ប៉ារ៉ាម៉ែត្រ             | តម្លៃ |
+| ------------------------ | ----- |
+| ក្រសួង                   | ...   |
+| លេខឯកសារ                 | ...   |
+| ប្រភេទឯកសារ              | ...   |
+| កាលបរិច្ឆេទខ្មែរ         | ...   |
+| កាលបរិច្ឆេទគ្រិស្តសករាជ  | ...   |
+| ទីកន្លែងចេញ              | ...   |
+| កម្មវត្ថុ                | ...   |
+| ចាប់ផ្តើមអនុវត្ត         | ...   |
+| បញ្ចប់អនុវត្ត            | ...   |
+| អត្រាប្តូរប្រាក់ផ្លូវការ | ...   |
+
+# 4. Retail price table
+
+Extract the following information:
+
+- Gasoline 92 retail price (ប្រេងសាំងធម្មតា (Gasoline 92))
+- Gasoil 10ppm retail price (ប្រេងម៉ាស៊ូត (Gasoil 10ppm))
+
+And output it as a table with this exact format:
+
+| ប្រភេទប្រេង                   | តម្លៃ (រៀល/លីត្រ) |
+| ----------------------------- | ----------------: |
+| ប្រេងសាំងធម្មតា (Gasoline 92) |               ... |
+| ប្រេងម៉ាស៊ូត (Gasoil 10ppm)   |               ... |
+
+# 5. Fuel price breakdown table
+
+Always use this table format:
+
+| ល.រ | មេ (Parent) | អធិប្បាយ | ប្រេងសាំងធម្មតា (Gasoline 92) | ប្រេងម៉ាស៊ូត (Gasoil 10ppm) |
+
+Rules
+
+- Preserve the original row order.
+- Every row from the announcement becomes one row.
+- All numeric values must have 4 decimal places (e.g., 0.0785, 0.0000), except for "Company Discount" and "Retail Price (USD)" which must have 2 decimal places (e.g., 0.01, 1.17).
+- If a row is a parent category (such as ពន្ធ), keep its own values exactly as shown.
+- Do NOT leave parent values blank.
+- Child rows reference the parent's row number.
+
+Example
+
+|2|-|ពន្ធ|0.0785|0.0000|
+|2.1|2|ពន្ធគយ|0.0000|0.0000|
+|2.2|2|អាករបន្ថែម|0.0000|0.0000|
+|2.3|2|អាករពិសេស|0.0785|0.0000|
+
+If future announcements contain additional nested categories, continue using
+
+3
+3.1
+3.2
+3.2.1
+etc.
+
+Only create children when the document clearly indicates them.
+
+# 6. Government measures
+
+Extract every numbered government measure (វិធានការ) into its own row.
+
+And output it as a table with this exact format:
+
+| ល.រ | វិធានការ |
+| --- | -------- |
+| 1   | ...      |
+| 2   | ...      |
+
+# 7. Notes
+
+Extract the following information:
+
+- Fuel prices before tax reductions (ថ្លៃប្រេងឥន្ធនៈមុនការបញ្ចុះពន្ធ)
+- Official exchange rate (អត្រាប្តូរប្រាក់ផ្លូវការ)
+- Sale policy (គោលនយោបាយលក់)
+- Publication schedule (កាលវិភាគប្រកាស)
+
+And output it as a table with this exact format:
+
+| ប៉ារ៉ាម៉ែត្រ                    | ព័ត៌មាន |
+| ------------------------------- | ------- |
+| ថ្លៃប្រេងឥន្ធនៈមុនការបញ្ចុះពន្ធ | ...     |
+| អត្រាប្តូរប្រាក់ផ្លូវការ        | ...     |
+| គោលនយោបាយលក់                    | ...     |
+| កាលវិភាគប្រកាស                  | ...     |
+
+# 8. Formatting
+
+Wrap all the Markdown sections (1 through 5) inside a single Markdown code block (`markdown ... `).
+
+Do not explain your reasoning.
+
+# 9. JSON Import Block
+
+After the Markdown code block, output a fenced JSON code block using this exact structure.
+All numeric values must be plain numbers (no units, no currency symbols).
+All numeric values (mops, tax, premium, vat, distributionMargin) MUST have exactly 4 decimal places (e.g., 0.0785 or 0.0000). The ONLY exceptions are "discount" and "retailUSD" which MUST have exactly 2 decimal places (e.g., 0.01 or 1.17).
+All string values must be in the same language as the announcement (Khmer where applicable).
+
+```json
+{
+  "effectiveStart": "YYYY-MM-DD",
+  "effectiveEnd": "YYYY-MM-DD",
+
+  "announcementInfo": {
+    "ministry": "...",
+    "documentNumber": "...",
+    "documentType": "...",
+    "date": "YYYY-MM-DD",
+    "khmerDate": "...",
+    "issuedLocation": "...",
+    "subject": "...",
+    "effectiveStart": "YYYY-MM-DD",
+    "effectiveEnd": "YYYY-MM-DD",
+    "officialExchangeRate": 0
+  },
+
+  "governmentMeasures": ["...", "..."],
+
+  "notes": {
+    "preTaxPrices": "...",
+    "exchangeRateInfo": "...",
+    "salesPolicy": "...",
+    "announcementSchedule": "..."
+  },
+
+  "official": {
+    "gasoline92": {
+      "mops": 0.0,
+      "tax": {
+        "total": 0.0,
+        "customDuty": 0.0,
+        "additionalTax": 0.0,
+        "specialTax": 0.0
+      },
+      "premium": 0.0,
+      "vat": 0.0,
+      "subtotalUSD": 0.0,
+      "distributionMargin": 0.0,
+      "discount": 0.0,
+      "retailUSD": 0.0,
+      "retailRiel": 0
+    },
+    "gasoil": {
+      "mops": 0.0,
+      "tax": {
+        "total": 0.0,
+        "customDuty": 0.0,
+        "additionalTax": 0.0,
+        "specialTax": 0.0
+      },
+      "premium": 0.0,
+      "vat": 0.0,
+      "subtotalUSD": 0.0,
+      "distributionMargin": 0.0,
+      "discount": 0.0,
+      "retailUSD": 0.0,
+      "retailRiel": 0
+    }
+  }
+}
+```
+
+Fill every field from the announcement data. Use `0` for any field that is explicitly zero in the document. Only omit `effectiveEnd` if it is truly absent from the announcement.
+</file>
+
+<file path="src/api/__init__.py">
+# API service package
+</file>
+
+<file path="src/api/admin_cli.py">
+"""
+Manual admin commands, since there's no signup UI yet.
+
+    python -m api.admin_cli create-customer alice@example.com --plan starter
+    python -m api.admin_cli create-key <customer_id> --label "alice's key"
+    python -m api.admin_cli list-customers
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import uuid
+
+from sqlalchemy import select
+
+from .auth import generate_api_key, hash_key
+from .db import SessionLocal
+from .models import ApiKey, Customer, PlanTier
+
+
+async def create_customer(email: str, plan: str) -> None:
+    async with SessionLocal() as db:
+        customer = Customer(email=email, plan=PlanTier(plan))
+        db.add(customer)
+        await db.commit()
+        await db.refresh(customer)
+        print(f"Created customer {customer.id} ({customer.email}, plan={customer.plan.value})")
+
+
+async def create_key(customer_id: str, label: str | None) -> None:
+    async with SessionLocal() as db:
+        result = await db.execute(select(Customer).where(Customer.id == uuid.UUID(customer_id)))
+        customer = result.scalar_one_or_none()
+        if customer is None:
+            print(f"No customer with id {customer_id}")
+            return
+
+        plaintext_key = generate_api_key()
+        api_key = ApiKey(
+            customer_id=customer.id,
+            key_hash=hash_key(plaintext_key),
+            key_prefix=plaintext_key[:8],
+            label=label,
+        )
+        db.add(api_key)
+        await db.commit()
+
+        print(f"API key for {customer.email}:")
+        print(f"  {plaintext_key}")
+        print("This is shown only once - store it now. Only its hash is kept in the database.")
+
+
+async def list_customers() -> None:
+    async with SessionLocal() as db:
+        result = await db.execute(select(Customer))
+        for customer in result.scalars():
+            print(f"{customer.id}  {customer.email:<40} plan={customer.plan.value:<8} active={customer.is_active}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="admin_cli")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    p_create_customer = subparsers.add_parser("create-customer")
+    p_create_customer.add_argument("email")
+    p_create_customer.add_argument(
+        "--plan", choices=[p.value for p in PlanTier], default=PlanTier.FREE.value
+    )
+
+    p_create_key = subparsers.add_parser("create-key")
+    p_create_key.add_argument("customer_id")
+    p_create_key.add_argument("--label", default=None)
+
+    subparsers.add_parser("list-customers")
+
+    args = parser.parse_args()
+
+    if args.command == "create-customer":
+        asyncio.run(create_customer(args.email, args.plan))
+    elif args.command == "create-key":
+        asyncio.run(create_key(args.customer_id, args.label))
+    elif args.command == "list-customers":
+        asyncio.run(list_customers())
+
+
+if __name__ == "__main__":
+    main()
+</file>
+
+<file path="src/api/auth.py">
+"""
+API key generation and authentication.
+
+Keys look like: sk_live_<43 random url-safe chars>
+Only the SHA-256 hash is ever stored; the plaintext is shown to the
+customer exactly once, at creation time.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+
+from fastapi import Depends, Header, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .db import get_db
+from .models import ApiKey, Customer
+
+KEY_PREFIX = "sk_live_"
+
+
+def generate_api_key() -> str:
+    return KEY_PREFIX + secrets.token_urlsafe(32)
+
+
+def hash_key(plaintext_key: str) -> str:
+    return hashlib.sha256(plaintext_key.encode("utf-8")).hexdigest()
+
+
+async def get_current_customer(
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    db: AsyncSession = Depends(get_db),
+) -> tuple[Customer, ApiKey]:
+    """
+    FastAPI dependency: validates X-API-Key, returns (customer, api_key).
+    Raises 401 for missing/invalid/revoked keys, 403 for a deactivated
+    customer account - deliberately distinct from "key doesn't exist" so a
+    customer support situation (suspended account) is distinguishable from
+    a leaked/wrong key.
+    """
+    if not x_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing X-API-Key header",
+        )
+
+    key_hash = hash_key(x_api_key)
+    result = await db.execute(select(ApiKey).where(ApiKey.key_hash == key_hash))
+    api_key = result.scalar_one_or_none()
+
+    if api_key is None or api_key.is_revoked:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or revoked API key",
+        )
+
+    result = await db.execute(select(Customer).where(Customer.id == api_key.customer_id))
+    customer = result.scalar_one_or_none()
+
+    if customer is None or not customer.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is not active",
+        )
+
+    return customer, api_key
+</file>
+
+<file path="src/api/config.py">
+"""
+Settings for the API service layer. Kept separate from akhara_ocr/config.py
+(which stays scoped to the browser-automation clients) so the CLI tool
+keeps working standalone without needing a database.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True)
+class ApiSettings:
+    database_url: str = os.getenv(
+        "DATABASE_URL",
+        "postgresql+asyncpg://akhara:akhara@localhost:5432/akhara_ocr",
+    )
+    # Max time (ms) a request will wait in the processing queue + actual
+    # OCR/ChatGPT work before the API gives up and returns 504. This is a
+    # hard ceiling on the "sync request" UX tradeoff - without it, a
+    # backed-up queue means requests hang indefinitely.
+    request_timeout_ms: int = _env_int("API_REQUEST_TIMEOUT_MS", 240_000)
+    # Max images allowed to sit in the queue at once. Once full, new
+    # requests get a fast 503 instead of piling on top of an already
+    # deep queue.
+    max_queue_depth: int = _env_int("API_MAX_QUEUE_DEPTH", 5)
+    max_upload_bytes: int = _env_int("API_MAX_UPLOAD_BYTES", 15 * 1024 * 1024)  # 15MB
+
+
+API_SETTINGS = ApiSettings()
+</file>
+
+<file path="src/api/db.py">
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from .config import API_SETTINGS
+
+engine = create_async_engine(API_SETTINGS.database_url, pool_pre_ping=True)
+SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def get_db() -> AsyncIterator[AsyncSession]:
+    """FastAPI dependency - yields a session, closes it after the request."""
+    async with SessionLocal() as session:
+        yield session
+</file>
+
+<file path="src/api/main.py">
+"""
+FastAPI service: image in, OCR + ChatGPT-converted Markdown/JSON out.
+
+Run with:
+    uvicorn api.main:app --host 0.0.0.0 --port 8000
+
+See README for the Docker Compose setup (Postgres + this app together).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import tempfile
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .auth import get_current_customer
+from .config import API_SETTINGS
+from .db import get_db
+from .models import ApiKey, Customer
+from .quota import check_quota, record_usage
+from .worker import WorkerError, worker
+
+logger = logging.getLogger("api.main")
+
+PROMPT_DIR = Path(__file__).resolve().parent.parent.parent / "prompts"
+DEFAULT_PROMPT_FILE = PROMPT_DIR / "prompt-chatgpt.md"
+TYPE_PROMPT_MAP = {
+    "gasoline-price": "gasoline-accouncement-chatgpt-prompt.md",
+}
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Starting up: launching shared browser worker")
+    await worker.start()
+    yield
+    logger.info("Shutting down: closing shared browser worker")
+    await worker.stop()
+
+
+app = FastAPI(
+    title="Akhara OCR + ChatGPT Pipeline API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+
+@app.get("/health")
+async def health() -> dict:
+    return {"status": "ok", "queue_depth": worker.queue_depth}
+
+
+@app.post("/v1/scan")
+async def scan(
+    file: UploadFile = File(...),
+    type: str | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+    auth: tuple[Customer, ApiKey] = Depends(get_current_customer),
+) -> dict:
+    """
+    Upload an image, get back OCR text + the ChatGPT-converted Markdown and
+    JSON blocks. Synchronous: the request blocks until the shared browser
+    worker has processed this job (queued behind any other in-flight jobs).
+    """
+    customer, api_key = auth
+
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported content type '{file.content_type}'. "
+            f"Allowed: {', '.join(sorted(ALLOWED_IMAGE_TYPES))}",
+        )
+
+    await check_quota(db, customer)
+
+    contents = await file.read()
+    if len(contents) > API_SETTINGS.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds max size of {API_SETTINGS.max_upload_bytes} bytes",
+        )
+
+    if type is not None:
+        if type not in TYPE_PROMPT_MAP:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Unknown type '{type}'. Available types: "
+                    f"{', '.join(TYPE_PROMPT_MAP.keys())}"
+                ),
+            )
+        prompt_file = PROMPT_DIR / TYPE_PROMPT_MAP[type]
+    else:
+        prompt_file = DEFAULT_PROMPT_FILE
+
+    if not prompt_file.exists():
+        # Config/deployment error, not a customer error - 500 not 400.
+        logger.error("Prompt file missing at %s", prompt_file)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Server misconfiguration: prompt file not found",
+        )
+    prompt_text = prompt_file.read_text(encoding="utf-8")
+
+    suffix = Path(file.filename or "upload.jpg").suffix or ".jpg"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(contents)
+        tmp_path = Path(tmp.name)
+
+    start_time = time.monotonic()
+    succeeded = False
+    try:
+        try:
+            future = worker.submit_job(tmp_path, prompt_text)
+        except WorkerError as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)
+            ) from e
+
+        try:
+            result = await asyncio.wait_for(future, timeout=API_SETTINGS.request_timeout_ms / 1000)
+        except asyncio.TimeoutError as e:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail=f"Processing did not finish within {API_SETTINGS.request_timeout_ms}ms",
+            ) from e
+        except WorkerError as e:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+
+        succeeded = True
+        return result
+    finally:
+        tmp_path.unlink(missing_ok=True)
+        duration_ms = int((time.monotonic() - start_time) * 1000)
+        await record_usage(db, customer.id, api_key.id, duration_ms, succeeded)
+</file>
+
+<file path="src/api/models.py">
+"""
+Database models.
+
+Three tables:
+- customers: one row per paying (or trial) account
+- api_keys: one or more keys per customer; the key itself is hashed at
+  rest, never stored plaintext, so a DB leak doesn't leak usable keys
+- usage_records: one row per successful scan, used both for quota
+  enforcement (count this month) and future billing/metering
+"""
+
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import datetime
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    String,
+    func,
+)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class PlanTier(str, enum.Enum):
+    """
+    Hard-coded plan tiers for now. Values are monthly scan quotas.
+    When Stripe lands, a customer's `plan` will get set/changed by webhook
+    handlers instead of manually, but the enforcement logic in
+    quota.py doesn't need to change.
+    """
+
+    FREE = "free"
+    STARTER = "starter"
+    PRO = "pro"
+
+    @property
+    def monthly_quota(self) -> int:
+        return {
+            PlanTier.FREE: 10,
+            PlanTier.STARTER: 100,
+            PlanTier.PRO: 1000,
+        }[self]
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    plan: Mapped[PlanTier] = mapped_column(
+        Enum(PlanTier, name="plan_tier"), default=PlanTier.FREE, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    api_keys: Mapped[list["ApiKey"]] = relationship(back_populates="customer")
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), index=True)
+    # SHA-256 hex digest of the actual key. The plaintext key is shown to
+    # the customer exactly once at creation time and never persisted.
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # First 8 chars of the plaintext key, stored for display purposes only
+    # ("key ending in ...", admin lookup) - not enough to reconstruct or
+    # brute-force the full key.
+    key_prefix: Mapped[str] = mapped_column(String(8))
+    label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    customer: Mapped["Customer"] = relationship(back_populates="api_keys")
+
+    @property
+    def is_revoked(self) -> bool:
+        return self.revoked_at is not None
+
+
+class UsageRecord(Base):
+    __tablename__ = "usage_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), index=True)
+    api_key_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("api_keys.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+    # Wall-clock time the request spent queued + processing, for future
+    # capacity planning - not used for billing.
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    succeeded: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+</file>
+
+<file path="src/api/quota.py">
+"""
+Monthly quota enforcement.
+
+Quota is counted from usage_records: how many successful scans this
+customer has this calendar month, compared against their plan's
+monthly_quota. This is intentionally simple (no separate counter table to
+keep in sync) - fine at low volume; if usage_records grows large, this is
+the first place to add an index or a materialized counter.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .models import Customer, UsageRecord
+
+
+async def check_quota(db: AsyncSession, customer: Customer) -> None:
+    """Raises 429 if the customer has hit their monthly quota."""
+    month_start = datetime.now(timezone.utc).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+
+    result = await db.execute(
+        select(func.count(UsageRecord.id)).where(
+            UsageRecord.customer_id == customer.id,
+            UsageRecord.created_at >= month_start,
+            UsageRecord.succeeded.is_(True),
+        )
+    )
+    used = result.scalar_one()
+    quota = customer.plan.monthly_quota
+
+    if used >= quota:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Monthly quota exceeded ({used}/{quota} scans used on the "
+            f"{customer.plan.value} plan). Quota resets at the start of next month.",
+        )
+
+
+async def record_usage(
+    db: AsyncSession,
+    customer_id: uuid.UUID,
+    api_key_id: uuid.UUID,
+    duration_ms: int,
+    succeeded: bool,
+) -> None:
+    db.add(
+        UsageRecord(
+            customer_id=customer_id,
+            api_key_id=api_key_id,
+            duration_ms=duration_ms,
+            succeeded=succeeded,
+        )
+    )
+    await db.commit()
+</file>
+
+<file path="src/api/worker.py">
+"""
+Shared browser worker.
+
+Only one browser automation should touch ChatGPT at a time (see
+chatgpt.py's bot-detection concerns - concurrent automated sessions from
+the same server would only make that worse). So instead of spinning up a
+fresh browser per request, the whole API process shares ONE running
+AkharaOCRClient + ChatGPTClient pair, and requests queue for it.
+
+Concurrency model:
+- A bounded asyncio.Queue holds pending jobs (max size = API_SETTINGS.max_queue_depth).
+- A single background task pulls jobs off the queue one at a time and
+  runs them through the shared browsers, FIFO.
+- If the queue is already full, submit_job() raises immediately (503)
+  rather than growing the queue unboundedly.
+- Each job has its own asyncio.Future that the worker resolves with either
+  a result or an exception, so callers (FastAPI request handlers) can just
+  `await` their specific job without touching queue internals.
+
+This trades throughput for safety: at most one scan runs at a time,
+system-wide, regardless of how many customers are hitting the API
+concurrently. Given the sync-endpoint decision, this is the same
+constraint customers already experience as "requests queue behind each
+other" - this module is just where that queueing actually happens.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from akhara_ocr.automation import AkharaOCRClient, AkharaOCRError
+from akhara_ocr.chatgpt import ChatGPTClient, ChatGPTError
+
+from .config import API_SETTINGS
+
+logger = logging.getLogger("api.worker")
+
+
+class WorkerError(RuntimeError):
+    """Wraps AkharaOCRError/ChatGPTError so API code doesn't need to import both."""
+
+
+@dataclass
+class ScanJob:
+    job_id: uuid.UUID
+    image_path: Path
+    prompt_text: str
+    future: asyncio.Future = field(repr=False)
+
+
+class BrowserWorker:
+    """
+    Owns the single long-lived browser pair and processes jobs off a queue.
+    Call `start()` once at app startup and `stop()` at shutdown.
+    """
+
+    def __init__(self) -> None:
+        self._queue: asyncio.Queue[ScanJob] = asyncio.Queue(maxsize=API_SETTINGS.max_queue_depth)
+        self._ocr_client: AkharaOCRClient | None = None
+        self._chatgpt_client: ChatGPTClient | None = None
+        self._worker_task: asyncio.Task | None = None
+        self._started = False
+
+    async def start(self) -> None:
+        logger.info("Starting shared browser worker")
+        self._ocr_client = AkharaOCRClient()
+        await self._ocr_client.start()
+
+        self._chatgpt_client = ChatGPTClient()
+        await self._chatgpt_client.start()
+
+        self._worker_task = asyncio.create_task(self._run())
+        self._started = True
+        logger.info("Browser worker ready")
+
+    async def stop(self) -> None:
+        logger.info("Stopping browser worker")
+        if self._worker_task is not None:
+            self._worker_task.cancel()
+            try:
+                await self._worker_task
+            except asyncio.CancelledError:
+                pass
+        if self._ocr_client is not None:
+            await self._ocr_client.close()
+        if self._chatgpt_client is not None:
+            await self._chatgpt_client.close()
+        self._started = False
+
+    @property
+    def queue_depth(self) -> int:
+        return self._queue.qsize()
+
+    def submit_job(self, image_path: Path, prompt_text: str) -> asyncio.Future:
+        """
+        Enqueue a job and return its Future immediately. Raises WorkerError
+        (caller should turn this into a 503) if the queue is already full
+        rather than growing it unboundedly.
+        """
+        if not self._started:
+            raise WorkerError("Browser worker is not running")
+
+        future: asyncio.Future = asyncio.get_event_loop().create_future()
+        job = ScanJob(
+            job_id=uuid.uuid4(),
+            image_path=image_path,
+            prompt_text=prompt_text,
+            future=future,
+        )
+        try:
+            self._queue.put_nowait(job)
+        except asyncio.QueueFull as e:
+            raise WorkerError(
+                f"Processing queue is full ({API_SETTINGS.max_queue_depth} jobs pending) "
+                "- try again shortly."
+            ) from e
+        return future
+
+    async def _run(self) -> None:
+        """Background loop: pulls one job at a time, runs it, resolves its future."""
+        assert self._ocr_client is not None
+        assert self._chatgpt_client is not None
+
+        while True:
+            job = await self._queue.get()
+            try:
+                logger.info("Processing job %s (%s)", job.job_id, job.image_path.name)
+                ocr_text = await self._ocr_client.scan_image(job.image_path)
+                result = await self._chatgpt_client.ask(job.prompt_text, ocr_text)
+                if not job.future.cancelled():
+                    job.future.set_result({"ocr_text": ocr_text, **result})
+            except (AkharaOCRError, ChatGPTError) as e:
+                logger.error("Job %s failed: %s", job.job_id, e)
+                if not job.future.cancelled():
+                    job.future.set_exception(WorkerError(str(e)))
+            except Exception as e:  # noqa: BLE001 - must not let one bad job kill the worker loop
+                logger.exception("Job %s failed unexpectedly", job.job_id)
+                if not job.future.cancelled():
+                    job.future.set_exception(WorkerError(f"Unexpected error: {e}"))
+            finally:
+                self._queue.task_done()
+
+
+# Single process-wide instance, created at import time but not started
+# until the FastAPI lifespan hook calls start().
+worker = BrowserWorker()
+</file>
+
+<file path="tests/test_cli.py">
+"""
+Unit tests for cli.py's pure-logic helpers (argument parsing, path
+collection/dedup). These don't launch a browser or touch the network.
+"""
+
+from akhara_ocr.cli import build_arg_parser, collect_image_paths
+
+
+def test_parser_defaults():
+    parser = build_arg_parser()
+    args = parser.parse_args(["photo.jpg"])
+    assert args.images == ["photo.jpg"]
+    assert args.headed is False
+    assert args.no_save is False
+    assert args.slow_mo == 0
+
+
+def test_parser_flags():
+    parser = build_arg_parser()
+    args = parser.parse_args(
+        ["a.jpg", "b.png", "--headed", "--slow-mo", "300", "--timeout", "5000", "-v"]
+    )
+    assert args.images == ["a.jpg", "b.png"]
+    assert args.headed is True
+    assert args.slow_mo == 300
+    assert args.timeout == 5000
+    assert args.verbose is True
+
+
+def test_collect_image_paths_dedupes_and_preserves_order(tmp_path):
+    f1 = tmp_path / "a.jpg"
+    f2 = tmp_path / "b.jpg"
+    f1.write_bytes(b"x")
+    f2.write_bytes(b"x")
+
+    parser = build_arg_parser()
+    args = parser.parse_args([str(f1), str(f2), str(f1)])  # f1 duplicated
+
+    paths = collect_image_paths(args)
+    assert paths == [f1, f2]
+
+
+def test_collect_image_paths_skips_missing_files(tmp_path):
+    exists = tmp_path / "real.jpg"
+    exists.write_bytes(b"x")
+    missing = tmp_path / "missing.jpg"
+
+    parser = build_arg_parser()
+    args = parser.parse_args([str(exists), str(missing)])
+
+    paths = collect_image_paths(args)
+    assert paths == [exists]
+
+
+def test_collect_image_paths_with_glob(tmp_path):
+    (tmp_path / "one.jpg").write_bytes(b"x")
+    (tmp_path / "two.jpg").write_bytes(b"x")
+    (tmp_path / "note.txt").write_bytes(b"x")
+
+    parser = build_arg_parser()
+    args = parser.parse_args(["--glob", str(tmp_path / "*.jpg")])
+
+    paths = collect_image_paths(args)
+    assert {p.name for p in paths} == {"one.jpg", "two.jpg"}
+</file>
+
+<file path="tests/test_config.py">
+"""
+Unit tests for config.py. These don't touch the network or a browser -
+they only check env-var parsing and the label constants.
+"""
+
+import importlib
+
+from akhara_ocr import config as config_module
+
+
+def test_labels_are_nonempty_strings():
+    labels = config_module.LABELS
+    for field_name in labels.__dataclass_fields__:
+        value = getattr(labels, field_name)
+        assert isinstance(value, str)
+        assert value.strip() != ""
+
+
+def test_env_bool_parsing(monkeypatch):
+    monkeypatch.setenv("AKHARA_HEADLESS", "false")
+    reloaded = importlib.reload(config_module)
+    assert reloaded.SETTINGS.headless is False
+
+    monkeypatch.setenv("AKHARA_HEADLESS", "true")
+    reloaded = importlib.reload(config_module)
+    assert reloaded.SETTINGS.headless is True
+
+    # restore default state for other tests in the same process
+    monkeypatch.delenv("AKHARA_HEADLESS", raising=False)
+    importlib.reload(config_module)
+
+
+def test_env_int_parsing(monkeypatch):
+    monkeypatch.setenv("AKHARA_OCR_TIMEOUT_MS", "12345")
+    reloaded = importlib.reload(config_module)
+    assert reloaded.SETTINGS.ocr_timeout_ms == 12345
+
+    monkeypatch.delenv("AKHARA_OCR_TIMEOUT_MS", raising=False)
+    importlib.reload(config_module)
+
+
+def test_env_int_falls_back_on_bad_value(monkeypatch):
+    monkeypatch.setenv("AKHARA_OCR_TIMEOUT_MS", "not-a-number")
+    reloaded = importlib.reload(config_module)
+    assert reloaded.SETTINGS.ocr_timeout_ms == 90_000  # default
+
+    monkeypatch.delenv("AKHARA_OCR_TIMEOUT_MS", raising=False)
+    importlib.reload(config_module)
+</file>
+
+<file path="0001.patch">
+diff --git a/.env.example b/.env.example
+index 5ff07b3..4e80558 100644
+--- a/.env.example
++++ b/.env.example
+@@ -17,3 +17,8 @@ AKHARA_SLOW_MO_MS=0
+ AKHARA_OUTPUT_DIR=ocr_results
+ 
+ AKHARA_MODAL_SETTLE_MS=800
++
++# Fixed wait after selecting a photo, before clicking "Copy OCR text" and
++# reading the result from the clipboard. Raise this if larger images time
++# out before OCR finishes server-side.
++AKHARA_POST_SELECT_WAIT_MS=15000
+</file>
+
+<file path="alembic.ini">
+[alembic]
+script_location = alembic
+prepend_sys_path = . src
+sqlalchemy.url =
+
+[loggers]
+keys = root,sqlalchemy,alembic
+
+[handlers]
+keys = console
+
+[formatters]
+keys = generic
+
+[logger_root]
+level = WARN
+handlers = console
+qualname =
+
+[logger_sqlalchemy]
+level = WARN
+handlers =
+qualname = sqlalchemy.engine
+
+[logger_alembic]
+level = INFO
+handlers =
+qualname = alembic
+
+[handler_console]
+class = StreamHandler
+args = (sys.stderr,)
+level = NOTSET
+formatter = generic
+
+[formatter_generic]
+format = %(levelname)-5.5s [%(name)s] %(message)s
+datefmt = %H:%M:%S
+</file>
+
+<file path="config.yaml">
+# Akhara OCR Automation - Main Configuration
+# All runtime configuration lives here. Edit this file to add document types,
+# change prompt paths, or adjust output directories without touching Python code.
+
+# ---------------------------------------------------------------------------
+# Document types
+# Each entry maps a user-facing key to the prompt template file that will be
+# sent to ChatGPT together with the raw OCR text.
+# ---------------------------------------------------------------------------
+document_types:
+  gasoline-price:
+    label: "Gasoline Price Announcement"
+    prompt: "prompts/gas-price-announcement.md"
+    output_subdir: "gas_price"     # inside ocr_results/ and photo/
+    photo_subdir: "gas_price"      # inside photo/
+    timeouts:
+      ocr: 60000             # 60s - single-page announcement
+      chatgpt_response: 60000      # 60s - short structured output
+
+  cambodia-trade-statistics:
+    label: "Cambodia Trade Statistics Report"
+    prompt: "prompts/cambodia-trade-statistics-report.md"
+    output_subdir: "trade_statistics"
+    photo_subdir: "trade_statistics"
+    timeouts:
+      ocr: 180000            # 180s - multi-page complex report
+      chatgpt_response: 600000     # 300s - long multi-country table output
+
+# ---------------------------------------------------------------------------
+# Timeouts (in milliseconds)
+# Defaults used when a document type does not specify its own override.
+# ---------------------------------------------------------------------------
+timeouts:
+  # --- Akhara OCR site ---
+  ocr: 90000             # How long to wait for OCR text to appear
+  modal_settle: 400      # Brief pause after modal opens before interacting
+  post_select_wait: 15000
+
+  # --- General browser/navigation ---
+  default: 15000
+  navigation: 30000
+
+  # --- ChatGPT ---
+  chatgpt_response: 120000   # Fallback if no per-type override is set
+  chatgpt_navigation: 30000
+
+# ---------------------------------------------------------------------------
+# Output paths (relative to project root)
+# ---------------------------------------------------------------------------
+paths:
+  ocr_results: "ocr_results"
+  photos: "photo"
+  logs: "logs"
+  prompts: "prompts"
+
+# ---------------------------------------------------------------------------
+# Akhara OCR site - UI text labels
+# The site is in Khmer. Update these if the site copy changes.
+# ---------------------------------------------------------------------------
+akhara:
+  base_url: "https://akhara.online/"
+
+  # Landing / login page
+  continue_as_guest: "បន្តប្រើប្រាស់ជាភ្ញៀវ"
+
+  # Bottom nav bar
+  nav_ocr_tab: "OCR"
+
+  # OCR page
+  start_scan_button: "ចាប់ផ្ដើមស្កេន OCR"
+
+  # Modal: choose source
+  source_document: "ស្រង់ឯកសារ"   # Extract from document
+  source_image: "រូបភាព"           # Image
+  source_camera: "ថតរូប"           # Take photo
+  modal_cancel: "បោះបង់"           # Cancel
+
+  # Post-scan actions
+  rescan_button: "ចាប់ផ្ដើម OCR ថ្មី"  # Start new OCR
+  copy_button: "ចម្លង"                  # Copy
+  proofread_button: "ពិនិត្យអក្ខរាវិរុទ្ធ" # Proofread spelling
+
+  # Generic
+  textarea: "textarea"
+
+# ---------------------------------------------------------------------------
+# ChatGPT - CSS selectors and UI text
+# Update these if ChatGPT changes their DOM structure.
+# ---------------------------------------------------------------------------
+chatgpt:
+  base_url: "https://chatgpt.com/"
+
+  # Text of the "Stay logged out" interstitial link (if shown)
+  stay_logged_out_text: "Stay logged out"
+
+  # Prompt input box - multiple fallback selectors, tried left to right.
+  # NOTE: ChatGPT renders a HIDDEN <textarea> (display:none) AND a visible
+  # <div contenteditable> with the same aria-label. We must target the div.
+  # 1. The contenteditable div by id (most reliable visible element)
+  # 2. aria-label on a div/contenteditable (never on hidden textarea)
+  # 3. Explicit non-hidden textarea fallback
+  prompt_textbox: "#prompt-textarea, div[contenteditable='true'][aria-label='Chat with ChatGPT'], textarea[aria-label='Chat with ChatGPT']:not([style*='display: none'])"
+
+  # Send and stop buttons
+  send_button: "button[data-testid='send-button'], button[data-composer-submit], button[aria-label='Send message']"
+  stop_button: "button[data-testid='stop-button'], button[aria-label='Stop generating']"
+
+  # Assistant message container
+  assistant_message: "[data-message-author-role='assistant']"
+
+  # Copy button inside each fenced code block
+  code_block_copy_button: "button[aria-label='Copy']"
+
+  # Turn-level copy button (fallback)
+  copy_response_button: "button[data-testid='copy-turn-action-button']"
+</file>
+
+<file path="docker-compose.yml">
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: akhara
+      POSTGRES_PASSWORD: akhara
+      POSTGRES_DB: akhara_ocr
+    ports:
+      - "5432:5432"
+    volumes:
+      - akhara_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U akhara"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://akhara:akhara@db:5432/akhara_ocr
+      # ChatGPT/akhara automation runs headless inside the container -
+      # there's no display, so --headed is not an option here. If the
+      # bot-detection issue from chatgpt.py resurfaces, debugging it will
+      # require running the automation locally (headed) rather than in
+      # this container.
+      AKHARA_HEADLESS: "true"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./prompts:/app/prompts:ro
+
+volumes:
+  akhara_pg_data:
+</file>
+
+<file path="Dockerfile">
+FROM python:3.12-slim
+
+# Playwright's Chromium needs these system libs even in a slim image.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    wget gnupg ca-certificates \
+    libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+    libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+    libgbm1 libpango-1.0-0 libcairo2 libasound2 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY pyproject.toml ./
+RUN pip install --no-cache-dir -e ".[api]"
+RUN playwright install chromium --with-deps
+
+COPY src ./src
+COPY prompts ./prompts
+COPY alembic ./alembic
+COPY alembic.ini ./
+
+ENV PYTHONPATH=/app/src
+
+EXPOSE 8000
+
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+</file>
+
+<file path="Makefile">
+.PHONY: install install-dev test lint format run clean
+
+install:
+	pip install -e .
+	playwright install chromium
+
+install-dev:
+	pip install -e ".[dev]"
+	playwright install chromium
+
+test:
+	pytest -v
+
+lint:
+	ruff check src tests
+
+format:
+	black src tests examples
+
+run:
+	akhara-ocr $(ARGS)
+
+clean:
+	rm -rf build dist *.egg-info src/*.egg-info
+	find . -type d -name "__pycache__" -exec rm -rf {} +
+</file>
+
+<file path="repomix-output.xml">
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+.github/
+  workflows/
+    ci.yml
+examples/
+  basic_usage.py
+src/
+  akhara_ocr/
+    __init__.py
+    automation.py
+    cli.py
+    config.py
+tests/
+  test_cli.py
+  test_config.py
+.env.example
+.gitignore
+Makefile
+pyproject.toml
+README.md
+requirements-dev.txt
+requirements.txt
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path=".github/workflows/ci.yml">
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev]"
+          playwright install --with-deps chromium
+
+      - name: Lint
+        run: ruff check src tests
+
+      - name: Run tests
+        run: pytest -v
+</file>
+
+<file path="examples/basic_usage.py">
+"""
+Minimal example: scan two images in one browser session and print results.
+
+Run from the project root after installing the package:
+
+    python examples/basic_usage.py path/to/image1.jpg path/to/image2.png
+"""
+
+import asyncio
+import logging
+import sys
+
+from akhara_ocr import AkharaOCRClient, AkharaOCRError
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+
+
+async def main(image_paths: list[str]) -> None:
+    async with AkharaOCRClient(headless=True) as client:
+        for path in image_paths:
+            try:
+                text = await client.scan_image(path)
+            except AkharaOCRError as e:
+                print(f"Failed on {path}: {e}")
+                continue
+
+            print(f"\n===== {path} =====")
+            print(text)
+
+
+if __name__ == "__main__":
+    paths = sys.argv[1:]
+    if not paths:
+        print("Usage: python examples/basic_usage.py <image1> [image2 ...]")
+        sys.exit(1)
+    asyncio.run(main(paths))
+</file>
+
+<file path="src/akhara_ocr/__init__.py">
+"""akhara_ocr: automation for scanning images through akhara.online's OCR tool."""
+
+from .automation import AkharaOCRClient, AkharaOCRError
+
+__version__ = "0.1.0"
+__all__ = ["AkharaOCRClient", "AkharaOCRError", "__version__"]
+</file>
+
+<file path="src/akhara_ocr/automation.py">
+"""
+Core automation logic for driving akhara.online's OCR feature with Playwright.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Page,
+    Playwright,
+    async_playwright,
+)
+from playwright.async_api import (
+    TimeoutError as PlaywrightTimeoutError,
+)
+
+from .config import LABELS, SETTINGS
+
+logger = logging.getLogger("akhara_ocr")
+
+
+class AkharaOCRError(RuntimeError):
+    """Raised when a step of the automation fails in a way callers should see."""
+
+
+class AkharaOCRClient:
+    """
+    Drives a headless (or headed) browser through akhara.online's guest OCR flow.
+
+    Typical usage:
+
+        async with AkharaOCRClient(headless=True) as client:
+            text = await client.scan_image("photo.jpg")
+            print(text)
+
+    Or, to scan many images in one browser session (faster, since login/
+    navigation only happens once):
+
+        async with AkharaOCRClient() as client:
+            for path in image_paths:
+                text = await client.scan_image(path)
+                ...
+    """
+
+    def __init__(
+        self,
+        headless: bool = SETTINGS.headless,
+        default_timeout_ms: int = SETTINGS.default_timeout_ms,
+        ocr_timeout_ms: int = SETTINGS.ocr_timeout_ms,
+        slow_mo_ms: int = SETTINGS.slow_mo_ms,
+        navigation_timeout_ms: int = SETTINGS.navigation_timeout_ms,
+        modal_settle_ms: int = SETTINGS.modal_settle_ms,
+    ) -> None:
+        self.headless = headless
+        self.default_timeout_ms = default_timeout_ms
+        self.ocr_timeout_ms = ocr_timeout_ms
+        self.slow_mo_ms = slow_mo_ms
+        self.navigation_timeout_ms = navigation_timeout_ms
+        self.modal_settle_ms = modal_settle_ms
+
+        self._playwright: Playwright | None = None
+        self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
+        self._page: Page | None = None
+        self._ready = False  # True once we're sitting on the OCR tab
+
+    # -- context manager ---------------------------------------------------
+
+    async def __aenter__(self) -> AkharaOCRClient:
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
+    # -- lifecycle -----------------------------------------------------------
+
+    async def start(self) -> None:
+        """Launch the browser and get to the OCR tab as a guest."""
+        logger.info("Launching browser (headless=%s)", self.headless)
+        self._playwright = await async_playwright().start()
+        self._browser = await self._playwright.chromium.launch(
+            headless=self.headless, slow_mo=self.slow_mo_ms
+        )
+        # Fresh context = no cookies/local storage, equivalent to incognito.
+        self._context = await self._browser.new_context()
+        self._page = await self._context.new_page()
+        self._page.set_default_timeout(self.default_timeout_ms)
+
+        await self._goto_ocr_tab()
+        self._ready = True
+
+    async def close(self) -> None:
+        """Tear down the browser cleanly."""
+        if self._context:
+            await self._context.close()
+        if self._browser:
+            await self._browser.close()
+        if self._playwright:
+            await self._playwright.stop()
+        self._ready = False
+        logger.info("Browser closed")
+
+    async def _goto_ocr_tab(self) -> None:
+        assert self._page is not None
+        page = self._page
+
+        logger.info("Navigating to %s", LABELS.BASE_URL)
+        # "networkidle" waits for a stretch of zero network activity, which
+        # many sites (analytics beacons, polling, websockets) never fully
+        # reach - causing spurious timeouts even once the page is usable.
+        # "domcontentloaded" + waiting for a real element is more reliable.
+        await page.goto(
+            LABELS.BASE_URL,
+            wait_until="domcontentloaded",
+            timeout=self.navigation_timeout_ms,
+        )
+
+        # If the guest button is present, click it. If the site remembers a
+        # prior session it may skip straight past the login screen, so we
+        # don't hard-fail if it's missing.
+        try:
+            await page.click(f"text={LABELS.CONTINUE_AS_GUEST}", timeout=self.navigation_timeout_ms)
+            logger.info("Clicked 'continue as guest'")
+        except PlaywrightTimeoutError:
+            logger.info("Guest button not found - assuming already past login")
+
+        # Jump to the OCR tab in the bottom nav.
+        await page.click(f"text={LABELS.NAV_OCR_TAB}")
+        await page.wait_for_selector(f"text={LABELS.START_SCAN_BUTTON}")
+        logger.info("On OCR tab, ready to scan")
+
+    # -- core actions ----------------------------------------------------
+
+    async def scan_image(self, image_path: str | Path) -> str:
+        """
+        Upload a single image and return the OCR'd text.
+
+        Raises AkharaOCRError if the upload or OCR step fails or times out.
+        """
+        if not self._ready or self._page is None:
+            raise AkharaOCRError("Client not started - use 'async with AkharaOCRClient() as c'")
+
+        image_path = Path(image_path)
+        if not image_path.exists():
+            raise AkharaOCRError(f"Image not found: {image_path}")
+
+        page = self._page
+        logger.info("Scanning %s", image_path.name)
+
+        # If we're looking at a previous result screen, reset first.
+        if await page.locator(f"text={LABELS.RESCAN_BUTTON}").count() > 0:
+            await page.click(f"text={LABELS.RESCAN_BUTTON}")
+            await page.wait_for_selector(f"text={LABELS.START_SCAN_BUTTON}")
+
+        await page.click(f"text={LABELS.START_SCAN_BUTTON}")
+
+        try:
+            # The source-choice modal slides up via a CSS transform. Playwright's
+            # actionability check can consider an element "stable" after two
+            # frames with the same bounding box - but a transform-animated
+            # element can report the same box mid-animation (transform doesn't
+            # affect layout), so it may click too early and miss the button or
+            # hit the backdrop instead. Explicitly wait for visibility, then
+            # give the slide animation a short buffer to actually finish.
+            source_image = page.get_by_text(LABELS.SOURCE_IMAGE, exact=True).first
+            await source_image.wait_for(state="visible", timeout=self.default_timeout_ms)
+            await page.wait_for_timeout(self.modal_settle_ms)
+
+            async with page.expect_file_chooser(timeout=self.default_timeout_ms) as fc_info:
+                await source_image.click()
+            file_chooser = await fc_info.value
+            await file_chooser.set_files(str(image_path))
+        except PlaywrightTimeoutError as e:
+            raise AkharaOCRError(f"Could not open file chooser for {image_path.name}: {e}") from e
+
+        try:
+            await page.wait_for_function(
+                """(sel) => {
+                    const el = document.querySelector(sel);
+                    return el && el.value && el.value.trim().length > 0;
+                }""",
+                arg=LABELS.TEXTAREA,
+                timeout=self.ocr_timeout_ms,
+            )
+        except PlaywrightTimeoutError as e:
+            raise AkharaOCRError(
+                f"OCR did not complete within {self.ocr_timeout_ms}ms for {image_path.name}"
+            ) from e
+
+        text = await page.eval_on_selector(LABELS.TEXTAREA, "el => el.value")
+        logger.info("Got %d characters of OCR text for %s", len(text), image_path.name)
+        return text
+
+    async def scan_many(self, image_paths: list[str | Path]) -> dict[str, str]:
+        """
+        Scan several images in the same browser session.
+        Returns {image_path_as_str: ocr_text}. Failures are logged and
+        skipped rather than aborting the whole batch.
+        """
+        results: dict[str, str] = {}
+        for path in image_paths:
+            path = Path(path)
+            try:
+                results[str(path)] = await self.scan_image(path)
+            except AkharaOCRError as e:
+                logger.error("Skipping %s: %s", path.name, e)
+        return results
+</file>
+
+<file path="src/akhara_ocr/cli.py">
+"""
+Command-line interface.
+
+Examples
+--------
+Scan one or more images and print the results to stdout:
+
+    akhara-ocr photo1.jpg photo2.png
+
+Scan a whole folder and save each result as a .txt file:
+
+    akhara-ocr --glob "photos/*.jpg" --output-dir results/
+
+Run with a visible browser window (useful for debugging selectors):
+
+    akhara-ocr photo1.jpg --headed --slow-mo 250
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import glob
+import logging
+import sys
+from pathlib import Path
+
+from .automation import AkharaOCRClient, AkharaOCRError
+from .config import SETTINGS
+
+logger = logging.getLogger("akhara_ocr")
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="akhara-ocr",
+        description="Automate OCR scanning of images via akhara.online (guest mode).",
+    )
+    parser.add_argument("images", nargs="*", help="Path(s) to image file(s) to OCR.")
+    parser.add_argument("--glob", dest="glob_pattern", help="Glob pattern, e.g. 'photos/*.jpg'.")
+    parser.add_argument(
+        "--output-dir",
+        default=SETTINGS.output_dir,
+        help=f"Directory to save one .txt file per image (default: {SETTINGS.output_dir}).",
+    )
+    parser.add_argument(
+        "--no-save", action="store_true", help="Print only, don't write .txt files."
+    )
+    parser.add_argument("--headed", action="store_true", help="Show the browser window.")
+    parser.add_argument(
+        "--slow-mo", type=int, default=SETTINGS.slow_mo_ms, help="Slow down each action (ms)."
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=SETTINGS.ocr_timeout_ms,
+        help=f"Max ms to wait for OCR per image (default: {SETTINGS.ocr_timeout_ms}).",
+    )
+    parser.add_argument(
+        "--nav-timeout",
+        type=int,
+        default=SETTINGS.navigation_timeout_ms,
+        help=f"Max ms to wait for page navigation (default: {SETTINGS.navigation_timeout_ms}).",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
+    return parser
+
+
+def collect_image_paths(args: argparse.Namespace) -> list[Path]:
+    paths: list[Path] = [Path(p) for p in args.images]
+
+    if args.glob_pattern:
+        matched = sorted(glob.glob(args.glob_pattern))
+        if not matched:
+            logger.warning("Glob pattern matched no files: %s", args.glob_pattern)
+        paths.extend(Path(p) for p in matched)
+
+    seen: set[Path] = set()
+    unique_paths = []
+    for p in paths:
+        if p not in seen:
+            seen.add(p)
+            unique_paths.append(p)
+
+    for missing in (p for p in unique_paths if not p.exists()):
+        logger.error("File not found, skipping: %s", missing)
+
+    return [p for p in unique_paths if p.exists()]
+
+
+async def run(args: argparse.Namespace) -> int:
+    image_paths = collect_image_paths(args)
+    if not image_paths:
+        logger.error("No valid image paths given. Pass images as arguments or use --glob.")
+        return 1
+
+    output_dir = None
+    if not args.no_save:
+        output_dir = Path(args.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    exit_code = 0
+    async with AkharaOCRClient(
+        headless=not args.headed,
+        ocr_timeout_ms=args.timeout,
+        slow_mo_ms=args.slow_mo,
+        navigation_timeout_ms=args.nav_timeout,
+    ) as client:
+        for i, path in enumerate(image_paths, start=1):
+            logger.info("[%d/%d] Processing %s", i, len(image_paths), path.name)
+            try:
+                text = await client.scan_image(path)
+            except AkharaOCRError as e:
+                logger.error("Failed on %s: %s", path.name, e)
+                exit_code = 1
+                continue
+
+            print(f"\n===== {path.name} =====")
+            print(text)
+
+            if output_dir is not None:
+                out_file = output_dir / (path.stem + ".txt")
+                out_file.write_text(text, encoding="utf-8")
+                logger.info("Saved -> %s", out_file)
+
+    return exit_code
+
+
+def main() -> None:
+    parser = build_arg_parser()
+    args = parser.parse_args()
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+    sys.exit(asyncio.run(run(args)))
+
+
+if __name__ == "__main__":
+    main()
+</file>
+
+<file path="src/akhara_ocr/config.py">
+"""
+Central place for every selector/label used to drive akhara.online, plus
+runtime settings that can be overridden via environment variables (see
+`.env.example`).
+
+The site's UI is in Khmer and has no stable `data-testid` / `id` attributes
+visible from the outside, so we drive it by visible text. If the site copy
+changes, this is the only file that should need editing.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Labels:
+    BASE_URL: str = "https://akhara.online/"
+
+    # Landing / login page
+    CONTINUE_AS_GUEST: str = "បន្តប្រើប្រាស់ជាភ្ញៀវ"
+
+    # Bottom nav bar
+    NAV_OCR_TAB: str = "OCR"
+
+    # OCR page
+    START_SCAN_BUTTON: str = "ចាប់ផ្ដើមស្កេន OCR"
+
+    # Modal: choose source
+    SOURCE_DOCUMENT: str = "ស្រង់ឯកសារ"  # "Extract from document"
+    SOURCE_IMAGE: str = "រូបភាព"  # "Image"
+    SOURCE_CAMERA: str = "ថតរូប"  # "Take photo"
+    MODAL_CANCEL: str = "បោះបង់"  # "Cancel"
+
+    # Post-scan actions
+    RESCAN_BUTTON: str = "ចាប់ផ្ដើម OCR ថ្មី"  # "Start new OCR"
+    COPY_BUTTON: str = "ចម្លងអត្ថបទ OCR"  # "Copy OCR text"
+    PROOFREAD_BUTTON: str = "ពិនិត្យអក្ខរាវិរុទ្ធ"  # "Proofread spelling"
+
+    # Generic
+    TEXTAREA: str = "textarea"
+
+
+LABELS = Labels()
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    """
+    Runtime settings, overridable via environment variables so behavior can
+    change per-environment (CI, local debugging, production) without editing
+    code. Load a `.env` file yourself (e.g. with `python-dotenv`) before
+    importing this module if you want file-based overrides.
+    """
+
+    headless: bool = _env_bool("AKHARA_HEADLESS", True)
+    default_timeout_ms: int = _env_int("AKHARA_DEFAULT_TIMEOUT_MS", 15_000)
+    # Page loads (especially first load / cold start) can be slower than
+    # ordinary in-page clicks, so this gets its own, longer default.
+    navigation_timeout_ms: int = _env_int("AKHARA_NAVIGATION_TIMEOUT_MS", 30_000)
+    ocr_timeout_ms: int = _env_int("AKHARA_OCR_TIMEOUT_MS", 90_000)
+    slow_mo_ms: int = _env_int("AKHARA_SLOW_MO_MS", 0)
+    # Buffer to let CSS slide/fade transitions (e.g. the source-choice modal)
+    # actually finish before clicking, since transform-based animations can
+    # fool Playwright's "stable bounding box" actionability check.
+    modal_settle_ms: int = _env_int("AKHARA_MODAL_SETTLE_MS", 400)
+    output_dir: str = os.getenv("AKHARA_OUTPUT_DIR", "ocr_results")
+
+
+SETTINGS = Settings()
+</file>
+
+<file path="tests/test_cli.py">
+"""
+Unit tests for cli.py's pure-logic helpers (argument parsing, path
+collection/dedup). These don't launch a browser or touch the network.
+"""
+
+from akhara_ocr.cli import build_arg_parser, collect_image_paths
+
+
+def test_parser_defaults():
+    parser = build_arg_parser()
+    args = parser.parse_args(["photo.jpg"])
+    assert args.images == ["photo.jpg"]
+    assert args.headed is False
+    assert args.no_save is False
+    assert args.slow_mo == 0
+
+
+def test_parser_flags():
+    parser = build_arg_parser()
+    args = parser.parse_args(
+        ["a.jpg", "b.png", "--headed", "--slow-mo", "300", "--timeout", "5000", "-v"]
+    )
+    assert args.images == ["a.jpg", "b.png"]
+    assert args.headed is True
+    assert args.slow_mo == 300
+    assert args.timeout == 5000
+    assert args.verbose is True
+
+
+def test_collect_image_paths_dedupes_and_preserves_order(tmp_path):
+    f1 = tmp_path / "a.jpg"
+    f2 = tmp_path / "b.jpg"
+    f1.write_bytes(b"x")
+    f2.write_bytes(b"x")
+
+    parser = build_arg_parser()
+    args = parser.parse_args([str(f1), str(f2), str(f1)])  # f1 duplicated
+
+    paths = collect_image_paths(args)
+    assert paths == [f1, f2]
+
+
+def test_collect_image_paths_skips_missing_files(tmp_path):
+    exists = tmp_path / "real.jpg"
+    exists.write_bytes(b"x")
+    missing = tmp_path / "missing.jpg"
+
+    parser = build_arg_parser()
+    args = parser.parse_args([str(exists), str(missing)])
+
+    paths = collect_image_paths(args)
+    assert paths == [exists]
+
+
+def test_collect_image_paths_with_glob(tmp_path):
+    (tmp_path / "one.jpg").write_bytes(b"x")
+    (tmp_path / "two.jpg").write_bytes(b"x")
+    (tmp_path / "note.txt").write_bytes(b"x")
+
+    parser = build_arg_parser()
+    args = parser.parse_args(["--glob", str(tmp_path / "*.jpg")])
+
+    paths = collect_image_paths(args)
+    assert {p.name for p in paths} == {"one.jpg", "two.jpg"}
+</file>
+
+<file path="tests/test_config.py">
+"""
+Unit tests for config.py. These don't touch the network or a browser -
+they only check env-var parsing and the label constants.
+"""
+
+import importlib
+
+from akhara_ocr import config as config_module
+
+
+def test_labels_are_nonempty_strings():
+    labels = config_module.LABELS
+    for field_name in labels.__dataclass_fields__:
+        value = getattr(labels, field_name)
+        assert isinstance(value, str)
+        assert value.strip() != ""
+
+
+def test_env_bool_parsing(monkeypatch):
+    monkeypatch.setenv("AKHARA_HEADLESS", "false")
+    reloaded = importlib.reload(config_module)
+    assert reloaded.SETTINGS.headless is False
+
+    monkeypatch.setenv("AKHARA_HEADLESS", "true")
+    reloaded = importlib.reload(config_module)
+    assert reloaded.SETTINGS.headless is True
+
+    # restore default state for other tests in the same process
+    monkeypatch.delenv("AKHARA_HEADLESS", raising=False)
+    importlib.reload(config_module)
+
+
+def test_env_int_parsing(monkeypatch):
+    monkeypatch.setenv("AKHARA_OCR_TIMEOUT_MS", "12345")
+    reloaded = importlib.reload(config_module)
+    assert reloaded.SETTINGS.ocr_timeout_ms == 12345
+
+    monkeypatch.delenv("AKHARA_OCR_TIMEOUT_MS", raising=False)
+    importlib.reload(config_module)
+
+
+def test_env_int_falls_back_on_bad_value(monkeypatch):
+    monkeypatch.setenv("AKHARA_OCR_TIMEOUT_MS", "not-a-number")
+    reloaded = importlib.reload(config_module)
+    assert reloaded.SETTINGS.ocr_timeout_ms == 90_000  # default
+
+    monkeypatch.delenv("AKHARA_OCR_TIMEOUT_MS", raising=False)
+    importlib.reload(config_module)
+</file>
+
+<file path=".env.example">
+# Copy this file to .env and adjust as needed.
+# These override the defaults in src/akhara_ocr/config.py
+
+# Run browser headless (true/false)
+AKHARA_HEADLESS=true
+
+# Milliseconds to wait for ordinary navigation/clicks
+AKHARA_DEFAULT_TIMEOUT_MS=15000
+
+# Milliseconds to wait for OCR to finish processing an image
+AKHARA_OCR_TIMEOUT_MS=90000
+
+# Milliseconds to slow down each browser action (debugging aid, 0 = off)
+AKHARA_SLOW_MO_MS=0
+
+# Where to save .txt OCR results by default
+AKHARA_OUTPUT_DIR=ocr_results
+
+AKHARA_MODAL_SETTLE_MS=800
+</file>
+
+<file path=".gitignore">
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+ocr_results/
+.env
+.DS_Store
+.pytest_cache/
+.ruff_cache/
+</file>
+
+<file path="Makefile">
+.PHONY: install install-dev test lint format run clean
+
+install:
+	pip install -e .
+	playwright install chromium
+
+install-dev:
+	pip install -e ".[dev]"
+	playwright install chromium
+
+test:
+	pytest -v
+
+lint:
+	ruff check src tests
+
+format:
+	black src tests examples
+
+run:
+	akhara-ocr $(ARGS)
+
+clean:
+	rm -rf build dist *.egg-info src/*.egg-info
+	find . -type d -name "__pycache__" -exec rm -rf {} +
+</file>
+
+<file path="pyproject.toml">
+[project]
+name = "akhara-ocr-automation"
+version = "0.1.0"
+description = "Automates uploading images to akhara.online and extracting OCR text"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "playwright>=1.44.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.4",
+    "black>=24.0",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+akhara-ocr = "akhara_ocr.cli:main"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.black]
+line-length = 100
+target-version = ["py310"]
+</file>
+
+<file path="README.md">
+# akhara-ocr-automation
+
+Automates the guest OCR flow on [akhara.online](https://akhara.online/):
+continue as guest → open the OCR tab → upload an image → read back the
+recognized text. Built with [Playwright](https://playwright.dev/python/),
+since the site is JS-rendered with native file-upload dialogs that plain
+HTTP scraping can't drive.
+
+## Project layout
+
+```
+akhara-ocr-automation/
+├── pyproject.toml            # packaging + deps + tool config (pytest/ruff/black)
+├── requirements.txt          # plain pip-installable runtime deps
+├── requirements-dev.txt      # + test/lint tooling
+├── .env.example              # documented env-var overrides
+├── Makefile                  # make install / test / lint / format / run
+├── .github/workflows/ci.yml  # lint + test on every push/PR
+├── README.md
+├── examples/
+│   └── basic_usage.py        # minimal library-usage script
+├── src/
+│   └── akhara_ocr/           # the installable package (src-layout)
+│       ├── __init__.py
+│       ├── config.py         # labels/selectors + env-driven settings
+│       ├── automation.py     # AkharaOCRClient - core Playwright logic
+│       └── cli.py            # `akhara-ocr` command
+└── tests/
+    ├── test_config.py
+    └── test_cli.py           # pure-logic tests, no browser/network needed
+```
+
+**Why this layout:**
+- **`src/` layout** — keeps the installed package separate from the repo
+  root, so tests run against the *installed* package, catching packaging
+  bugs (missing files, broken imports) that a flat layout hides.
+- **`config.py` isolated** — every Khmer button label and every timeout
+  lives here. If the site's copy changes, this is the only file to touch.
+- **Tests only cover pure logic** (arg parsing, path handling, env parsing)
+  — not the live browser flow, which is inherently flaky/slow to run in CI
+  and depends on a third-party site's current markup.
+- **`pyproject.toml` as single source of truth** — packaging metadata and
+  tool config (pytest, ruff, black) all live in one file instead of
+  scattered `setup.cfg`/`pytest.ini`/`.flake8` files.
+
+## Setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+
+make install-dev                 # editable install + dev tools + browser binary
+# (equivalent to: pip install -e ".[dev]" && playwright install chromium)
+```
+
+Copy `.env.example` to `.env` if you want to override any default timeout
+or run mode without touching code.
+
+## Usage
+
+### CLI
+
+```bash
+akhara-ocr photo.jpg
+akhara-ocr photo1.jpg photo2.png
+akhara-ocr --glob "photos/*.jpg" --output-dir results/
+akhara-ocr photo.jpg --headed --slow-mo 250 -v   # debug: watch it click through
+akhara-ocr photo.jpg --no-save                   # print only
+```
+
+Run `akhara-ocr --help` for the full option list.
+
+### As a library
+
+```python
+import asyncio
+from akhara_ocr import AkharaOCRClient
+
+async def main():
+    async with AkharaOCRClient(headless=True) as client:
+        text = await client.scan_image("photo.jpg")
+        print(text)
+
+asyncio.run(main())
+```
+
+See `examples/basic_usage.py` for a runnable version.
+
+## Development
+
+```bash
+make test      # pytest
+make lint      # ruff check
+make format    # black
+```
+
+CI (`.github/workflows/ci.yml`) runs lint + tests on Python 3.10–3.12 for
+every push and PR.
+
+## Notes
+
+- **Guest scan quota**: the site shows a remaining-scan counter that ticks
+  down per scan. Batch runs will burn through it — throttle if needed.
+- **Fresh session each run**: each `AkharaOCRClient()` opens a brand-new
+  browser context (no cookies/local storage), equivalent to incognito.
+- **Timeouts**: OCR runs server-side and can take anywhere from a couple
+  seconds to over a minute. Default is 90s; raise via `--timeout` or
+  `AKHARA_OCR_TIMEOUT_MS` if you see timeouts on larger images.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `Executable doesn't exist` on launch | Run `playwright install chromium` |
+| Times out at "continue as guest" | Site copy changed — update `LABELS.CONTINUE_AS_GUEST` in `config.py` |
+| Times out waiting for OCR result | Raise `--timeout`; check with `--headed` that the image actually uploaded |
+| File chooser never opens | The image-source option in the modal may have moved — inspect with `--headed --slow-mo 300` |
+</file>
+
+<file path="requirements-dev.txt">
+-r requirements.txt
+pytest>=8.0
+pytest-asyncio>=0.23
+ruff>=0.4
+black>=24.0
+python-dotenv>=1.0
+</file>
+
+<file path="requirements.txt">
+playwright>=1.44.0
+</file>
+
+</files>
+</file>
+
+<file path="requirements-dev.txt">
+-r requirements.txt
+pytest>=8.0
+pytest-asyncio>=0.23
+ruff>=0.4
+black>=24.0
+python-dotenv>=1.0
+</file>
+
+<file path="requirements.txt">
+playwright>=1.44.0
+</file>
+
+<file path="src/akhara_ocr/__init__.py">
+"""akhara_ocr: automation for scanning images through akhara.online's OCR tool,
+optionally chained into ChatGPT for structured Markdown+JSON conversion."""
+
+from .automation import AkharaOCRClient, AkharaOCRError
+from .chatgpt import ChatGPTClient, ChatGPTError
+
+__version__ = "0.2.0"
+__all__ = [
+    "AkharaOCRClient",
+    "AkharaOCRError",
+    "ChatGPTClient",
+    "ChatGPTError",
+    "__version__",
+]
+</file>
+
+<file path=".gitignore">
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+ocr_results/
+.env
+.DS_Store
+.pytest_cache/
+.ruff_cache/
+logs/
+photo/
+</file>
+
+<file path="README.md">
+# akhara-ocr-automation
+
+Automates the guest OCR flow on [akhara.online](https://akhara.online/):
+continue as guest → open the OCR tab → upload an image → read back the
+recognized text. Built with [Playwright](https://playwright.dev/python/),
+since the site is JS-rendered with native file-upload dialogs that plain
+HTTP scraping can't drive.
+
+## Project layout
+
+```
+akhara-ocr-automation/
+├── pyproject.toml            # packaging + deps + tool config (pytest/ruff/black)
+├── requirements.txt          # plain pip-installable runtime deps
+├── requirements-dev.txt      # + test/lint tooling
+├── .env.example              # documented env-var overrides
+├── Makefile                  # make install / test / lint / format / run
+├── .github/workflows/ci.yml  # lint + test on every push/PR
+├── README.md
+├── examples/
+│   └── basic_usage.py        # minimal library-usage script
+├── src/
+│   └── akhara_ocr/           # the installable package (src-layout)
+│       ├── __init__.py
+│       ├── config.py         # labels/selectors + env-driven settings
+│       ├── automation.py     # AkharaOCRClient - core Playwright logic
+│       └── cli.py            # `akhara-ocr` command
+└── tests/
+    ├── test_config.py
+    └── test_cli.py           # pure-logic tests, no browser/network needed
+```
+
+**Why this layout:**
+
+- **`src/` layout** — keeps the installed package separate from the repo
+  root, so tests run against the _installed_ package, catching packaging
+  bugs (missing files, broken imports) that a flat layout hides.
+- **`config.py` isolated** — every Khmer button label and every timeout
+  lives here. If the site's copy changes, this is the only file to touch.
+- **Tests only cover pure logic** (arg parsing, path handling, env parsing)
+  — not the live browser flow, which is inherently flaky/slow to run in CI
+  and depends on a third-party site's current markup.
+- **`pyproject.toml` as single source of truth** — packaging metadata and
+  tool config (pytest, ruff, black) all live in one file instead of
+  scattered `setup.cfg`/`pytest.ini`/`.flake8` files.
+
+## Setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+
+make install-dev                 # editable install + dev tools + browser binary
+# (equivalent to: pip install -e ".[dev]" && playwright install chromium)
+
+# Optional: To use the Gradio Web UI, install the UI dependencies:
+python3 -m pip install -e ".[ui]"
+```
+
+Copy `.env.example` to `.env` if you want to override any default timeout
+or run mode without touching code.
+
+## Usage
+
+### CLI
+
+```bash
+akhara-ocr photo.jpg
+akhara-ocr photo1.jpg photo2.png
+akhara-ocr --glob "photos/*.jpg" --output-dir results/
+akhara-ocr photo.jpg --type gasoline-price       # process with specific prompt template
+akhara-ocr photo.jpg --headed --slow-mo 250 -v   # debug: watch it click through
+akhara-ocr photo.jpg --no-save                   # print only
+```
+
+Run `akhara-ocr --help` for the full option list.
+
+### Web UI (Gradio)
+
+If you installed the `[ui]` dependencies, you can launch a local, interactive web interface to scan documents and view the structured results:
+
+```bash
+akhara-ocr-ui
+```
+
+This will start a local web server (usually at `http://127.0.0.1:7860`). Open it in your browser to upload an image and process it.
+
+### As a library
+
+```python
+import asyncio
+from akhara_ocr import AkharaOCRClient
+
+async def main():
+    async with AkharaOCRClient(headless=True) as client:
+        text = await client.scan_image("photo.jpg")
+        print(text)
+
+asyncio.run(main())
+```
+
+See `examples/basic_usage.py` for a runnable version.
+
+## Development
+
+```bash
+make test      # pytest
+make lint      # ruff check
+make format    # black
+```
+
+CI (`.github/workflows/ci.yml`) runs lint + tests on Python 3.10–3.12 for
+every push and PR.
+
+## Notes
+
+- **Guest scan quota**: the site shows a remaining-scan counter that ticks
+  down per scan. Batch runs will burn through it — throttle if needed.
+- **Fresh session each run**: each `AkharaOCRClient()` opens a brand-new
+  browser context (no cookies/local storage), equivalent to incognito.
+- **Timeouts**: OCR runs server-side and can take anywhere from a couple
+  seconds to over a minute. Default is 90s; raise via `--timeout` or
+  `AKHARA_OCR_TIMEOUT_MS` if you see timeouts on larger images.
+
+## Troubleshooting
+
+| Symptom                              | Fix                                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `Executable doesn't exist` on launch | Run `playwright install chromium`                                                           |
+| Times out at "continue as guest"     | Site copy changed — update `LABELS.CONTINUE_AS_GUEST` in `config.py`                        |
+| Times out waiting for OCR result     | Raise `--timeout`; check with `--headed` that the image actually uploaded                   |
+| File chooser never opens             | The image-source option in the modal may have moved — inspect with `--headed --slow-mo 300` |
+
+---
+
+## API Service
+
+The project also ships a FastAPI subscription API that wraps the same browser
+pipeline: `POST /v1/scan` accepts an image upload and returns the OCR text plus
+the ChatGPT-converted Markdown and JSON blocks.
+
+### Architecture
+
+- **One shared browser pair** (`src/api/worker.py`) — a single `AkharaOCRClient` +
+  `ChatGPTClient` serving all customers, one job at a time via a bounded FIFO queue.
+- **Sync endpoint** — the HTTP request blocks until processing finishes (or times out
+  with `504`). Queue full → `503`. Quota exceeded → `429`.
+- **API keys** — `sk_live_...` prefix, SHA-256 hashed at rest. Plaintext shown once
+  at creation time, never stored.
+- **Plan tiers** — `free` (10/mo), `starter` (100/mo), `pro` (1000/mo). Managed via
+  `admin_cli.py` until Stripe lands.
+- **PostgreSQL** — three tables (`customers`, `api_keys`, `usage_records`) managed
+  with Alembic.
+
+### Quickstart (Docker Compose)
+
+```bash
+# 1. Start Postgres + API
+docker compose up --build
+
+# 2. Run migrations (first time only)
+docker compose exec api alembic upgrade head
+
+# 3. Create a customer and API key
+docker compose exec api python -m api.admin_cli create-customer alice@example.com --plan starter
+docker compose exec api python -m api.admin_cli create-key <customer_id_from_above> --label "alice's key"
+# ↑ plaintext key is printed once – save it now
+
+# 4. Scan an image
+curl -X POST http://localhost:8000/v1/scan \
+  -H "X-API-Key: sk_live_..." \
+  -F "file=@photo.jpg" \
+  -F "type=gasoline-price"  # optional, maps to specific prompt
+```
+
+Response:
+
+```json
+{
+  "ocr_text": "...",
+  "markdown": "...",
+  "json": "..."
+}
+```
+
+`GET /health` returns `{"status": "ok", "queue_depth": N}`.
+
+### Local development (without Docker)
+
+```bash
+pip install -e ".[api]"
+# start postgres separately, then:
+DATABASE_URL=postgresql+asyncpg://akhara:akhara@localhost:5432/akhara_ocr \
+  alembic upgrade head
+uvicorn api.main:app --host 0.0.0.0 --port 8000
+```
+
+### Admin CLI reference
+
+```bash
+python -m api.admin_cli create-customer <email> [--plan free|starter|pro]
+python -m api.admin_cli create-key <customer_id> [--label "..."]
+python -m api.admin_cli list-customers
+```
+
+> **⚠️ Known limitation**: the service depends on browser automation against
+> akhara.online and chatgpt.com, neither of which offers an official API.
+> UI changes on either site can break the service without notice. Monitor it.
+</file>
+
+<file path="src/akhara_ocr/app.py">
+import asyncio
+import json
+import logging
+import shutil
+from pathlib import Path
+
+import gradio as gr
+
+from .automation import AkharaOCRClient, AkharaOCRError
+from .chatgpt import ChatGPTClient, ChatGPTError
+from .config import CONFIG, DOCUMENT_TYPES, PATHS
+
+logger = logging.getLogger("akhara_ocr.app")
+
+# The root directory of the project, used to resolve prompt files
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+
+
+async def process_document(image_path: str, doc_type: str, show_browser: bool, slow_mo_ms: int, progress=gr.Progress()) -> tuple[str, str, str]:
+    """
+    Core function that runs the OCR and ChatGPT pipeline.
+    Returns (raw_ocr_text, chatgpt_markdown, chatgpt_json)
+    """
+    progress(0.0, desc="Initializing...")
+    if not image_path:
+        return ("Error: Please upload an image first.", "", {"error": "No image"})
+
+    if not doc_type:
+        return ("Error: Please select a document type.", "", {"error": "No type"})
+
+    doc_cfg = DOCUMENT_TYPES.get(doc_type)
+    if not doc_cfg:
+        return (f"Error: Unknown document type '{doc_type}'", "", {"error": "Unknown type"})
+
+    prompt_file = ROOT_DIR / doc_cfg.prompt
+    if not prompt_file.exists():
+        return (f"Error: Prompt file not found at {prompt_file}", "", {"error": "Missing prompt"})
+
+    prompt_text = prompt_file.read_text(encoding="utf-8")
+
+    # We use new isolated clients per request.
+    stem = Path(image_path).stem
+
+    try:
+        progress(0.2, desc="Opening browser and running OCR...")
+        # Use per-type timeout if configured, otherwise fall back to global setting
+        ocr_timeout_ms = doc_cfg.timeouts.get("ocr", CONFIG.settings.ocr_timeout_ms)
+        logger.info(f"Using OCR timeout: {ocr_timeout_ms}ms for '{doc_type}'")
+        async with AkharaOCRClient(
+            headless=not show_browser,
+            slow_mo_ms=slow_mo_ms,
+            ocr_timeout_ms=ocr_timeout_ms,
+        ) as ocr_client:
+            ocr_text = await ocr_client.scan_image(image_path)
+            
+            progress(0.5, desc="OCR complete, moving to ChatGPT...")
+    except AkharaOCRError as e:
+        logger.error(f"OCR Error: {e}")
+        return (f"OCR Error: {e}", "", {"error": str(e)})
+    except Exception as e:
+        if "TargetClosed" in type(e).__name__ or "Connection closed" in str(e):
+            logger.info("Process aborted or browser closed manually.")
+            return ("Process aborted.", "", {"status": "aborted"})
+        logger.error(f"Unexpected error: {e}", exc_info=True)
+        return (f"Unexpected error: {e}", "", {"error": str(e)})
+
+    try:
+        progress(0.6, desc="Passing OCR text to ChatGPT...")
+        # Use per-type timeout if configured, otherwise fall back to global setting
+        chatgpt_response_timeout_ms = doc_cfg.timeouts.get(
+            "chatgpt_response", CONFIG.settings.chatgpt_response_timeout_ms
+        )
+        logger.info(f"Using ChatGPT response timeout: {chatgpt_response_timeout_ms}ms for '{doc_type}'")
+        async with ChatGPTClient(
+            headless=not show_browser,
+            slow_mo_ms=slow_mo_ms,
+            response_timeout_ms=chatgpt_response_timeout_ms,
+        ) as chatgpt_client:
+            result = await chatgpt_client.ask(prompt_text, ocr_text)
+            
+            progress(0.9, desc="Saving final results...")
+            
+            # Determine group date
+            group_date = "unknown_date"
+            try:
+                import json
+                data = json.loads(result["json"])
+                if "effectiveStart" in data and data["effectiveStart"]:
+                    group_date = data["effectiveStart"]
+            except Exception:
+                pass
+            
+            output_dir = ROOT_DIR / PATHS.ocr_results / doc_cfg.output_subdir / group_date
+            output_dir.mkdir(parents=True, exist_ok=True)
+            
+            ocr_file = output_dir / f"{stem}.txt"
+            ocr_file.write_text(ocr_text, encoding="utf-8")
+            logger.info(f"Saved OCR result -> {ocr_file}")
+
+            md_file = output_dir / f"{stem}.md"
+            md_file.write_text(result["markdown"], encoding="utf-8")
+            logger.info(f"Saved markdown -> {md_file}")
+
+            json_file = output_dir / f"{stem}.json"
+            json_file.write_text(result["json"], encoding="utf-8")
+            logger.info(f"Saved json -> {json_file}")
+            
+            # Save original photo named as the date (YYYYMMDD without dashes)
+            photo_dir = ROOT_DIR / PATHS.photos / doc_cfg.photo_subdir
+            photo_dir.mkdir(parents=True, exist_ok=True)
+            photo_ext = Path(image_path).suffix
+            photo_name_date = group_date.replace("-", "")
+            photo_path = photo_dir / f"{photo_name_date}{photo_ext}"
+            shutil.copy2(image_path, photo_path)
+            logger.info(f"Saved original photo -> {photo_path}")
+            
+            progress(1.0, desc="Done!")
+            return (ocr_text, result["markdown"], result["json"])
+    except ChatGPTError as e:
+        logger.error(f"ChatGPT Error: {e}")
+        return (ocr_text, f"ChatGPT Error: {e}", {"error": str(e)})
+    except asyncio.CancelledError:
+        logger.info("Process aborted by user.")
+        return ("Process aborted.", "", {"status": "aborted"})
+    except Exception as e:
+        if "TargetClosed" in type(e).__name__ or "Connection closed" in str(e):
+            logger.info("Process aborted or browser closed manually.")
+            return ("Process aborted.", "", {"status": "aborted"})
+        logger.error(f"Unexpected error: {e}", exc_info=True)
+        return (f"Unexpected error: {e}", "", {"error": str(e)})
+
+
+def build_app() -> gr.Blocks:
+    with gr.Blocks(title="Akhara OCR Automation") as app:
+        gr.Markdown("# Akhara OCR Automation UI")
+        gr.Markdown(
+            "Upload a document (e.g., gasoline price announcement), select the "
+            "document type, and submit to run OCR and ChatGPT processing."
+        )
+
+        with gr.Row():
+            with gr.Column(scale=1):
+                image_input = gr.Image(type="filepath", label="Upload Document")
+                filename_display = gr.Textbox(label="Uploaded Filename", interactive=False)
+                type_dropdown = gr.Dropdown(
+                    choices=[(v.label, k) for k, v in DOCUMENT_TYPES.items()],
+                    value=next(iter(DOCUMENT_TYPES), None),
+                    label="Document Type",
+                )
+                show_browser_checkbox = gr.Checkbox(label="Show Browser (Headed Mode)", value=True)
+                slow_mo_slider = gr.Slider(minimum=0, maximum=1000, step=50, value=300, label="Slow Motion (ms)")
+                
+                with gr.Row():
+                    submit_btn = gr.Button("Scan & Process", variant="primary")
+                    abort_btn = gr.Button("Abort", variant="stop")
+                
+                # Update filename text when image is uploaded
+                def update_filename(file_path):
+                    if file_path:
+                        return Path(file_path).name
+                    return ""
+                
+                image_input.change(
+                    fn=update_filename,
+                    inputs=[image_input],
+                    outputs=[filename_display]
+                )
+
+            with gr.Column(scale=2):
+                with gr.Tabs():
+                    with gr.TabItem("Structured (Markdown)"):
+                        markdown_output = gr.Markdown(label="ChatGPT Markdown Result")
+                    with gr.TabItem("Data (JSON)"):
+                        json_output = gr.JSON(label="ChatGPT JSON Result")
+                    with gr.TabItem("Raw OCR"):
+                        ocr_output = gr.Textbox(
+                            label="Raw OCR Text", lines=20
+                        )
+
+        # Connect the UI
+        start_event = submit_btn.click(
+            fn=lambda: gr.Button(interactive=False, value="Processing..."),
+            outputs=[submit_btn],
+        )
+        process_event = start_event.then(
+            fn=process_document,
+            inputs=[image_input, type_dropdown, show_browser_checkbox, slow_mo_slider],
+            outputs=[ocr_output, markdown_output, json_output],
+        )
+        process_event.then(
+            fn=lambda: gr.Button(interactive=True, value="Scan & Process"),
+            outputs=[submit_btn],
+        )
+        
+        # Abort cancels the process event and resets button
+        abort_btn.click(
+            fn=lambda: gr.Button(interactive=True, value="Scan & Process"),
+            outputs=[submit_btn],
+            cancels=[process_event]
+        )
+
+    return app
+
+
+def main():
+    log_dir = ROOT_DIR / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        handlers=[
+            logging.FileHandler(log_dir / "akhara-ocr.log"),
+            logging.StreamHandler()
+        ]
+    )
+    app = build_app()
+    # Share=False for local usage, True to create a public link
+    app.launch(server_name="127.0.0.1", server_port=7860, share=False)
+
+
+if __name__ == "__main__":
+    main()
+</file>
+
+<file path=".env.example">
+# Copy this file to .env and adjust as needed.
+# These override the defaults in src/akhara_ocr/config.py
+
+# Run browser headless (true/false)
+AKHARA_HEADLESS=true
+
+# Milliseconds to wait for ordinary navigation/clicks
+AKHARA_DEFAULT_TIMEOUT_MS=15000
+
+# Milliseconds to wait for OCR to finish processing an image
+AKHARA_OCR_TIMEOUT_MS=90000
+
+# Milliseconds to slow down each browser action (debugging aid, 0 = off)
+AKHARA_SLOW_MO_MS=0
+
+# Where to save .txt OCR results by default
+AKHARA_OUTPUT_DIR=ocr_results
+
+AKHARA_MODAL_SETTLE_MS=800
+
+# Fixed wait after selecting a photo, before clicking "Copy OCR text" and
+# reading the result from the clipboard. Raise this if larger images time
+# out before OCR finishes server-side.
+AKHARA_POST_SELECT_WAIT_MS=15000
+
+# --------------------------------------------------------------------------
+# API service settings (src/api/) — only needed when running the FastAPI app
+# --------------------------------------------------------------------------
+
+# Postgres connection string (asyncpg driver)
+DATABASE_URL=postgresql+asyncpg://akhara:akhara@localhost:5432/akhara_ocr
+
+# Hard ceiling on how long a single /v1/scan request will wait (ms).
+# Default 4 minutes: covers OCR + ChatGPT response time even on large images.
+API_REQUEST_TIMEOUT_MS=240000
+
+# Max jobs allowed to queue at once. New requests past this cap get a 503.
+API_MAX_QUEUE_DEPTH=5
+
+# Max image upload size in bytes (default 15 MB)
+API_MAX_UPLOAD_BYTES=15728640
+</file>
+
+<file path="pyproject.toml">
+[project]
+name = "akhara-ocr-automation"
+version = "0.3.0"
+description = "Automate akhara.online OCR + ChatGPT conversion, with an optional subscription API service"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "playwright>=1.45",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+api = [
+    "fastapi>=0.111",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "python-multipart>=0.0.9",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.4",
+    "black>=24.0",
+    "python-dotenv>=1.0",
+]
+ui = [
+    "gradio>=4.0",
+]
+
+[project.scripts]
+akhara-ocr = "akhara_ocr.cli:main"
+akhara-ocr-ui = "akhara_ocr.app:main"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.black]
+line-length = 100
+target-version = ["py310"]
+</file>
+
+<file path="src/akhara_ocr/automation.py">
+"""
+Core automation logic for driving akhara.online's OCR feature with Playwright.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Page,
+    Playwright,
+    async_playwright,
+)
+from playwright.async_api import (
+    TimeoutError as PlaywrightTimeoutError,
+)
+
+from .config import CONFIG
+
+logger = logging.getLogger("akhara_ocr")
+
+
+class AkharaOCRError(RuntimeError):
+    """Raised when a step of the automation fails in a way callers should see."""
+
+
+class AkharaOCRClient:
+    """
+    Drives a headless (or headed) browser through akhara.online's guest OCR flow.
+
+    Typical usage:
+
+        async with AkharaOCRClient(headless=True) as client:
+            text = await client.scan_image("photo.jpg")
+            print(text)
+
+    Or, to scan many images in one browser session (faster, since login/
+    navigation only happens once):
+
+        async with AkharaOCRClient() as client:
+            for path in image_paths:
+                text = await client.scan_image(path)
+                ...
+    """
+
+    def __init__(
+        self,
+        headless: bool = CONFIG.settings.headless,
+        default_timeout_ms: int = CONFIG.settings.default_timeout_ms,
+        ocr_timeout_ms: int = CONFIG.settings.ocr_timeout_ms,
+        slow_mo_ms: int = CONFIG.settings.slow_mo_ms,
+        navigation_timeout_ms: int = CONFIG.settings.navigation_timeout_ms,
+        modal_settle_ms: int = CONFIG.settings.modal_settle_ms,
+        post_select_wait_ms: int = CONFIG.settings.post_select_wait_ms,
+    ) -> None:
+        self.headless = headless
+        self.default_timeout_ms = default_timeout_ms
+        self.ocr_timeout_ms = ocr_timeout_ms
+        self.slow_mo_ms = slow_mo_ms
+        self.navigation_timeout_ms = navigation_timeout_ms
+        self.modal_settle_ms = modal_settle_ms
+        self.post_select_wait_ms = post_select_wait_ms
+
+        self._playwright: Playwright | None = None
+        self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
+        self._page: Page | None = None
+        self._ready = False  # True once we're sitting on the OCR tab
+
+    # -- context manager ---------------------------------------------------
+
+    async def __aenter__(self) -> AkharaOCRClient:
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
+    # -- lifecycle -----------------------------------------------------------
+
+    async def start(self) -> None:
+        """Launch the browser and get to the OCR tab as a guest."""
+        logger.info("Launching browser (headless=%s)", self.headless)
+        self._playwright = await async_playwright().start()
+        self._browser = await self._playwright.chromium.launch(
+            headless=self.headless, slow_mo=self.slow_mo_ms,
+            args=["--incognito"]
+        )
+        # Fresh context = no cookies/local storage, equivalent to incognito.
+        self._context = await self._browser.new_context()
+        # Reading the "Copy OCR text" button's output back requires clipboard
+        # access. Grant it up front for the site's origin so the later
+        # navigator.clipboard.readText() call doesn't hit a permission
+        # prompt (which headless Chromium can't answer anyway).
+        await self._context.grant_permissions(
+            ["clipboard-read", "clipboard-write"],
+            origin=CONFIG.akhara.BASE_URL.rstrip("/"),
+        )
+        self._page = await self._context.new_page()
+        self._page.set_default_timeout(self.default_timeout_ms)
+
+        await self._goto_ocr_tab()
+        self._ready = True
+
+    async def close(self) -> None:
+        """Tear down the browser cleanly."""
+        if self._context:
+            await self._context.close()
+        if self._browser:
+            await self._browser.close()
+        if self._playwright:
+            await self._playwright.stop()
+        self._ready = False
+        logger.info("Browser closed")
+
+    async def _goto_ocr_tab(self) -> None:
+        assert self._page is not None
+        page = self._page
+
+        logger.info("Navigating to %s", CONFIG.akhara.BASE_URL)
+        # "networkidle" waits for a stretch of zero network activity, which
+        # many sites (analytics beacons, polling, websockets) never fully
+        # reach - causing spurious timeouts even once the page is usable.
+        # "domcontentloaded" + waiting for a real element is more reliable.
+        await page.goto(
+            CONFIG.akhara.BASE_URL,
+            wait_until="domcontentloaded",
+            timeout=self.navigation_timeout_ms,
+        )
+
+        # If the guest button is present, click it. If the site remembers a
+        # prior session it may skip straight past the login screen, so we
+        # don't hard-fail if it's missing.
+        try:
+            await page.click(f"text={CONFIG.akhara.CONTINUE_AS_GUEST}", timeout=self.navigation_timeout_ms)
+            logger.info("Clicked 'continue as guest'")
+        except PlaywrightTimeoutError:
+            logger.info("Guest button not found - assuming already past login")
+
+        # Jump to the OCR tab in the bottom nav.
+        logger.info(f"Looking for '{CONFIG.akhara.NAV_OCR_TAB}' tab to click")
+        await page.click(f"text={CONFIG.akhara.NAV_OCR_TAB}")
+        logger.info(f"Waiting for '{CONFIG.akhara.START_SCAN_BUTTON}' to appear")
+        try:
+            await page.wait_for_selector(f"text={CONFIG.akhara.START_SCAN_BUTTON}", timeout=self.navigation_timeout_ms)
+        except PlaywrightTimeoutError as e:
+            html = await page.content()
+            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "akhara_nav_error.html").write_text(html, encoding="utf-8")
+            logger.error("Dumped Akhara HTML to logs/akhara_nav_error.html")
+            raise AkharaOCRError(f"Could not find start scan button. HTML dumped to logs. Error: {e}") from e
+            
+        logger.info("On OCR tab, ready to scan")
+
+    # -- core actions ----------------------------------------------------
+
+    async def scan_image(self, image_path: str | Path) -> str:
+        """
+        Upload a single image and return the OCR'd text.
+
+        Rather than polling the textarea for a value, this waits a fixed
+        `post_select_wait_ms` after the photo is selected, then clicks the
+        site's own "Copy OCR text" button and reads the result back off the
+        system clipboard.
+
+        Raises AkharaOCRError if the upload, copy, or clipboard-read step
+        fails or times out.
+        """
+        if not self._ready or self._page is None:
+            raise AkharaOCRError("Client not started - use 'async with AkharaOCRClient() as c'")
+
+        image_path = Path(image_path)
+        if not image_path.exists():
+            raise AkharaOCRError(f"Image not found: {image_path}")
+
+        page = self._page
+        logger.info("Scanning %s", image_path.name)
+
+        # If we're looking at a previous result screen, reset first.
+        logger.info(f"Checking if '{CONFIG.akhara.RESCAN_BUTTON}' is present")
+        if await page.locator(f"text={CONFIG.akhara.RESCAN_BUTTON}").count() > 0:
+            logger.info(f"Clicking '{CONFIG.akhara.RESCAN_BUTTON}'")
+            await page.click(f"text={CONFIG.akhara.RESCAN_BUTTON}")
+            logger.info(f"Waiting for '{CONFIG.akhara.START_SCAN_BUTTON}' to appear")
+            await page.wait_for_selector(f"text={CONFIG.akhara.START_SCAN_BUTTON}")
+
+        logger.info(f"Clicking '{CONFIG.akhara.START_SCAN_BUTTON}'")
+        await page.click(f"text={CONFIG.akhara.START_SCAN_BUTTON}")
+
+        try:
+            # The source-choice modal slides up via a CSS transform. Playwright's
+            # actionability check can consider an element "stable" after two
+            # frames with the same bounding box - but a transform-animated
+            # element can report the same box mid-animation (transform doesn't
+            # affect layout), so it may click too early and miss the button or
+            # hit the backdrop instead. Explicitly wait for visibility, then
+            # give the slide animation a short buffer to actually finish.
+            logger.info(f"Waiting for source choice modal: '{CONFIG.akhara.SOURCE_IMAGE}'")
+            source_image = page.get_by_text(CONFIG.akhara.SOURCE_IMAGE, exact=True).first
+            await source_image.wait_for(state="visible", timeout=self.default_timeout_ms)
+            await page.wait_for_timeout(self.modal_settle_ms)
+
+            async with page.expect_file_chooser(timeout=self.default_timeout_ms) as fc_info:
+                await source_image.click()
+            file_chooser = await fc_info.value
+            await file_chooser.set_files(str(image_path))
+        except PlaywrightTimeoutError as e:
+            html = await page.content()
+            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "akhara_modal_error.html").write_text(html, encoding="utf-8")
+            logger.error("Dumped Akhara HTML to logs/akhara_modal_error.html")
+            raise AkharaOCRError(f"Could not open file chooser for {image_path.name}. HTML dumped. Error: {e}") from e
+
+        logger.info("Waiting up to %dms for OCR to complete (polling textarea)", self.ocr_timeout_ms)
+        try:
+            await page.wait_for_function(
+                """() => {
+                    if (window.__lastTextLength === undefined) {
+                        window.__lastTextLength = -1;
+                        window.__stableCount = 0;
+                    }
+                    let currentLen = 0;
+                    const els = document.querySelectorAll('textarea');
+                    for (const el of els) {
+                        const val = el.value || el.textContent || '';
+                        if (val.trim().length > currentLen) {
+                            currentLen = val.trim().length;
+                        }
+                    }
+                    if (currentLen > 0) {
+                        if (currentLen === window.__lastTextLength) {
+                            window.__stableCount++;
+                            // Wait for ~20 frames of stability (usually ~2 seconds)
+                            if (window.__stableCount >= 20) return true;
+                        } else {
+                            window.__lastTextLength = currentLen;
+                            window.__stableCount = 0;
+                        }
+                    }
+                    return false;
+                }""",
+                timeout=self.ocr_timeout_ms,
+            )
+        except PlaywrightTimeoutError as e:
+            html = await page.content()
+            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "akhara_ocr_timeout.html").write_text(html, encoding="utf-8")
+            logger.error("Dumped Akhara HTML to logs/akhara_ocr_timeout.html")
+            raise AkharaOCRError(f"OCR did not finish within {self.ocr_timeout_ms}ms. HTML dumped.") from e
+
+        logger.info(f"Clicking copy button: '{CONFIG.akhara.COPY_BUTTON}'")
+        try:
+            await page.click(f"text={CONFIG.akhara.COPY_BUTTON}", timeout=self.default_timeout_ms)
+        except PlaywrightTimeoutError as e:
+            html = await page.content()
+            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "akhara_copy_error.html").write_text(html, encoding="utf-8")
+            logger.error("Dumped Akhara HTML to logs/akhara_copy_error.html")
+            raise AkharaOCRError(
+                f"Copy button never appeared for {image_path.name} "
+                f"- OCR may not have finished. HTML dumped."
+            ) from e
+
+        try:
+            text = await page.evaluate("() => navigator.clipboard.readText()")
+        except Exception as e:
+            raise AkharaOCRError(
+                f"Could not read clipboard after copying result for {image_path.name}: {e}"
+            ) from e
+
+        logger.info(
+            "Got %d characters of OCR text for %s (via clipboard)", len(text), image_path.name
+        )
+        return text
+
+    async def scan_many(self, image_paths: list[str | Path]) -> dict[str, str]:
+        """
+        Scan several images in the same browser session.
+        Returns {image_path_as_str: ocr_text}. Failures are logged and
+        skipped rather than aborting the whole batch.
+        """
+        results: dict[str, str] = {}
+        for path in image_paths:
+            path = Path(path)
+            try:
+                results[str(path)] = await self.scan_image(path)
+            except AkharaOCRError as e:
+                logger.error("Skipping %s: %s", path.name, e)
+        return results
+</file>
+
+<file path="src/akhara_ocr/chatgpt.py">
+"""
+Automation for pasting an OCR result into ChatGPT's web UI and getting the
+converted Markdown+JSON back.
+
+Like AkharaOCRClient, this uses a fresh, cookie-less browser context every
+run (equivalent to incognito) - chatgpt.com allows sending messages while
+logged out, so no persistent profile or login step is needed.
+
+Tradeoff worth knowing: logged-out chat has a lower message-length/rate
+limit and no memory across runs. If you hit throttling on long OCR text or
+big batches, that's the signal to switch to an authenticated session
+instead.
+
+# IMPORTANT - selector fragility: the CSS selectors in `CONFIG.chatgpt`
+# are tightly coupled to chatgpt.com's live DOM. If they change classes
+# or attributes (e.g. for A/B tests or site updates), these selectors
+# will break and `wait_for_selector` will timeout.
+#
+# If you get timeouts during the ChatGPT step, inspect the live site in
+# a fresh incognito window and update the selectors in `CONFIG.chatgpt`
+# accordingly (same pattern as akhara_ocr/config.py's `CONFIG.akhara`).
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Page,
+    Playwright,
+    async_playwright,
+)
+from playwright.async_api import (
+    TimeoutError as PlaywrightTimeoutError,
+)
+
+from .config import CONFIG
+
+logger = logging.getLogger("akhara_ocr.chatgpt")
+
+
+class ChatGPTError(RuntimeError):
+    """Raised when a step of the ChatGPT automation fails in a way callers should see."""
+
+
+class ChatGPTClient:
+    """
+    Drives chatgpt.com through a persistent browser profile.
+
+    Typical usage:
+
+        async with ChatGPTClient() as client:
+            reply = await client.ask(prompt_text, ocr_text)
+            print(reply)
+    """
+
+    def __init__(
+        self,
+        headless: bool = True,
+        navigation_timeout_ms: int = CONFIG.settings.chatgpt_navigation_timeout_ms,
+        response_timeout_ms: int = CONFIG.settings.chatgpt_response_timeout_ms,
+        slow_mo_ms: int = CONFIG.settings.slow_mo_ms,
+    ) -> None:
+        self.headless = headless
+        self.navigation_timeout_ms = navigation_timeout_ms
+        self.response_timeout_ms = response_timeout_ms
+        self.slow_mo_ms = slow_mo_ms
+
+        self._playwright: Playwright | None = None
+        self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
+        self._page: Page | None = None
+        self._ready = False
+
+    # -- context manager ---------------------------------------------------
+
+    async def __aenter__(self) -> ChatGPTClient:
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
+    # -- lifecycle -----------------------------------------------------------
+
+    async def start(self) -> None:
+        """Launch a fresh, cookie-less browser context and open chatgpt.com."""
+        logger.info("Launching browser for ChatGPT (headless=%s)", self.headless)
+        self._playwright = await async_playwright().start()
+        self._browser = await self._playwright.chromium.launch(
+            headless=self.headless, slow_mo=self.slow_mo_ms
+        )
+        # Fresh context = no cookies/local storage, equivalent to incognito.
+        # chatgpt.com allows sending messages while logged out, so no login
+        # step is needed - just a lower message-length/rate limit than an
+        # authenticated session.
+        self._context = await self._browser.new_context()
+        # Reading the response back off the clipboard (via the site's own
+        # Copy button) requires clipboard access.
+        await self._context.grant_permissions(
+            ["clipboard-read", "clipboard-write"],
+            origin=CONFIG.chatgpt.BASE_URL.rstrip("/"),
+        )
+        self._page = await self._context.new_page()
+        self._page.set_default_timeout(self.navigation_timeout_ms)
+
+        await self._page.goto(
+            CONFIG.chatgpt.BASE_URL,
+            wait_until="domcontentloaded",
+            timeout=self.navigation_timeout_ms,
+        )
+        # Let any client-side redirect (interstitial vs. real auth route)
+        # settle before we inspect where we actually ended up.
+        await self._page.wait_for_timeout(1_000)
+        landed_url = self._page.url
+        logger.info("Landed on %s after navigating to %s", landed_url, CONFIG.chatgpt.BASE_URL)
+
+        if "chatgpt.com" not in landed_url or "/auth" in landed_url or "login" in landed_url:
+            # We were actually redirected off the chat page to a distinct
+            # login route - not just shown an overlay on top of it. A
+            # "Stay logged out" click can't fix this: that button lives on
+            # chatgpt.com's own interstitial, not on an auth page, so
+            # clicking blind here would just fail or click the wrong thing.
+            #
+            # This is also a different problem than a UI change: you
+            # confirmed a real incognito tab reaches the chat box fine from
+            # here, so an automated context landing on a login route
+            # instead is most likely OpenAI's bot/anti-abuse detection
+            # flagging the automated browser, not a missing button.
+            raise ChatGPTError(
+                f"Redirected to a login route ({landed_url}) instead of the chat "
+                "page, even though a real incognito browser reaches the chat box "
+                "fine from here. This looks like automated-browser detection "
+                "rather than a missing 'Stay logged out' click - Playwright's "
+                "default Chromium has a detectable automation fingerprint that "
+                "manual incognito doesn't. Fixing this reliably needs either an "
+                "authenticated session (the persistent-profile approach from "
+                "earlier) or anti-fingerprinting measures, which is a bigger "
+                "change than a selector fix - let me know which direction you "
+                "want to take before I build further on the logged-out path."
+            )
+
+        # Same-page interstitial case: still on chatgpt.com, chat box just
+        # hasn't rendered yet behind a "Stay logged out" prompt.
+        try:
+            await self._page.click(
+                f"text={CONFIG.chatgpt.STAY_LOGGED_OUT_TEXT}", timeout=5_000
+            )
+            logger.info("Clicked 'Stay logged out'")
+        except PlaywrightTimeoutError:
+            logger.info("No 'Stay logged out' interstitial appeared - continuing")
+            
+        # Try to dismiss any new auth modals (like modal-no-auth-login) that might intercept clicks
+        try:
+            await self._page.keyboard.press("Escape")
+        except Exception:
+            pass
+
+        try:
+            await self._page.wait_for_selector(
+                CONFIG.chatgpt.PROMPT_TEXTBOX, timeout=self.navigation_timeout_ms
+            )
+        except PlaywrightTimeoutError as e:
+            html = await self._page.content()
+            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "chatgpt_textbox_error.html").write_text(html, encoding="utf-8")
+            logger.error("Dumped ChatGPT HTML to logs/chatgpt_textbox_error.html")
+            raise ChatGPTError(
+                f"Prompt textbox never appeared (currently on {self._page.url}) - "
+                f"the logged-out flow may have changed. HTML dumped to logs. "
+                f"Try --headed to see what's actually on screen."
+            ) from e
+
+        self._ready = True
+
+    async def close(self) -> None:
+        """Tear down the browser cleanly."""
+        if self._context:
+            await self._context.close()
+        if self._browser:
+            await self._browser.close()
+        if self._playwright:
+            await self._playwright.stop()
+        self._ready = False
+        logger.info("ChatGPT browser closed")
+
+    # -- core actions ----------------------------------------------------
+
+    async def ask(self, prompt: str, ocr_text: str) -> dict[str, str]:
+        """
+        Start a new chat, send `prompt` + `ocr_text` as one message, wait for
+        the reply to finish streaming, and return its two code blocks as
+        {"markdown": ..., "json": ...} (unfenced - just the raw content of
+        each block).
+        """
+        if not self._ready or self._page is None:
+            raise ChatGPTError("Client not started - use 'async with ChatGPTClient() as c'")
+
+        page = self._page
+
+        # Fresh chat each call, so prior turns in this session don't bleed
+        # into context for the next document.
+        await page.goto(
+            CONFIG.chatgpt.BASE_URL,
+            wait_until="domcontentloaded",
+            timeout=self.navigation_timeout_ms,
+        )
+
+        message = f"{prompt}\n\n---\n\nOCR text:\n\n{ocr_text}"
+
+        # Log the full compiled prompt so it can be inspected if ChatGPT misbehaves
+        log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        prompt_log = log_dir / "chatgpt_prompt.txt"
+        prompt_log.write_text(message, encoding="utf-8")
+        logger.info(
+            "Compiled prompt written to logs/chatgpt_prompt.txt (%d chars, %d lines)",
+            len(message),
+            message.count("\n") + 1,
+        )
+
+        logger.info(f"Looking for prompt textbox to send message using selector: {CONFIG.chatgpt.PROMPT_TEXTBOX}")
+        try:
+            textbox = page.locator(CONFIG.chatgpt.PROMPT_TEXTBOX)
+            await textbox.wait_for(state="visible", timeout=self.navigation_timeout_ms)
+            await textbox.click()
+            # fill() is instant and avoids per-character key events choking
+            # on a very long pasted OCR block.
+            await textbox.fill(message)
+            
+            logger.info(f"Clicking send button: {CONFIG.chatgpt.SEND_BUTTON}")
+            await page.click(CONFIG.chatgpt.SEND_BUTTON)
+        except PlaywrightTimeoutError as e:
+            raise ChatGPTError(f"Could not send message to ChatGPT: {e}") from e
+
+        # Instead of waiting for stop/pause buttons to appear and disappear (which
+        # can be flaky if ChatGPT changes the button to "Pause" mid-stream), we
+        # simply wait for the final "Copy" button to appear on the assistant's
+        # message, which reliably indicates the turn is completely finished.
+        logger.info("Waiting for ChatGPT to finish generating both code blocks...")
+        try:
+            # Wait for the assistant message container to appear first
+            await page.wait_for_selector(
+                CONFIG.chatgpt.ASSISTANT_MESSAGE, state="visible", timeout=self.navigation_timeout_ms
+            )
+            
+            last_message = page.locator(CONFIG.chatgpt.ASSISTANT_MESSAGE).last
+            
+            # The prompt asks for exactly 2 code blocks (Markdown, then JSON).
+            # We wait for the Copy button on the SECOND code block to appear.
+            # This ensures generation of both blocks is completely finished.
+            code_block_copy_buttons = last_message.locator(CONFIG.chatgpt.CODE_BLOCK_COPY_BUTTON)
+            await code_block_copy_buttons.nth(1).wait_for(
+                state="visible", timeout=self.response_timeout_ms
+            )
+            logger.info("ChatGPT finished generating both code blocks.")
+        except PlaywrightTimeoutError as e:
+            # Dump the HTML and text content to debug what ChatGPT actually sent
+            html = await page.content()
+            try:
+                text_content = await last_message.text_content()
+            except Exception:
+                text_content = "Could not extract text"
+                
+            log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "chatgpt_format_error.html").write_text(html, encoding="utf-8")
+            (log_dir / "chatgpt_format_error.txt").write_text(text_content or "", encoding="utf-8")
+            logger.error("Dumped ChatGPT HTML and text to logs/chatgpt_format_error.*")
+            
+            raise ChatGPTError(
+                f"ChatGPT response did not finish within {self.response_timeout_ms}ms "
+                f"or it did not generate exactly 2 code blocks. Check logs/chatgpt_format_error.txt"
+            ) from e
+
+        blocks: list[str] = []
+        for i in range(2):
+            button = code_block_copy_buttons.nth(i)
+            await button.scroll_into_view_if_needed()
+            try:
+                await button.click(timeout=self.navigation_timeout_ms)
+            except PlaywrightTimeoutError as e:
+                raise ChatGPTError(f"Could not click copy button on code block {i + 1}: {e}") from e
+
+            # Wait a tiny bit for the clipboard to receive the text
+            await page.wait_for_timeout(200)
+            
+            try:
+                block_text = await page.evaluate("() => navigator.clipboard.readText()")
+            except Exception as e:
+                raise ChatGPTError(f"Could not read clipboard for code block {i + 1}: {e}") from e
+
+            blocks.append(block_text)
+
+        markdown_text, json_text = blocks
+        logger.info(
+            "Copied ChatGPT response: %d chars markdown, %d chars json",
+            len(markdown_text),
+            len(json_text),
+        )
+        return {"markdown": markdown_text, "json": json_text}
+</file>
+
+<file path="src/akhara_ocr/cli.py">
+"""
+Command-line interface.
+
+Examples
+--------
+Scan images with akhara OCR only (original behavior), print + save .txt:
+
+    akhara-ocr photo1.jpg photo2.png
+
+Full pipeline - OCR an image, then feed the result through the ChatGPT
+prompt at prompts/prompt-chatgpt.md, and save the converted Markdown+JSON:
+
+    akhara-ocr photo.jpg --to-chatgpt
+    akhara-ocr --glob "photos/*.jpg" --to-chatgpt --output-dir results/
+
+Run with a visible browser window (useful for debugging selectors):
+
+    akhara-ocr photo1.jpg --headed --slow-mo 250
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import glob
+import json
+import logging
+import sys
+from pathlib import Path
+
+from .automation import AkharaOCRClient, AkharaOCRError
+from .chatgpt import ChatGPTClient, ChatGPTError
+from .config import CONFIG
+
+logger = logging.getLogger("akhara_ocr")
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="akhara-ocr",
+        description="Automate OCR scanning of images via akhara.online (guest mode), "
+        "optionally chained into ChatGPT for structured Markdown+JSON output.",
+    )
+    parser.add_argument("images", nargs="*", help="Path(s) to image file(s) to OCR.")
+    parser.add_argument("--glob", dest="glob_pattern", help="Glob pattern, e.g. 'photos/*.jpg'.")
+    parser.add_argument(
+        "--output-dir",
+        default=CONFIG.settings.output_dir,
+        help=f"Directory to save output file(s) (default: {CONFIG.settings.output_dir}).",
+    )
+    parser.add_argument(
+        "--no-save", action="store_true", help="Print only, don't write output files."
+    )
+    parser.add_argument("--headed", action="store_true", help="Show the browser window(s).")
+    parser.add_argument(
+        "--slow-mo", type=int, default=CONFIG.settings.slow_mo_ms, help="Slow down each action (ms)."
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=CONFIG.settings.ocr_timeout_ms,
+        help=f"Max ms to wait for OCR per image (default: {CONFIG.settings.ocr_timeout_ms}).",
+    )
+    parser.add_argument(
+        "--nav-timeout",
+        type=int,
+        default=CONFIG.settings.navigation_timeout_ms,
+        help=f"Max ms to wait for page navigation (default: {CONFIG.settings.navigation_timeout_ms}).",
+    )
+    parser.add_argument(
+        "--to-chatgpt",
+        action="store_true",
+        help="After OCR, paste the result into ChatGPT (logged-out, incognito-style) "
+        "using the prompt file and save its Markdown+JSON reply instead of the raw "
+        "OCR text.",
+    )
+    parser.add_argument(
+        "--prompt-file",
+        default=CONFIG.settings.prompt_file,
+        help=f"Prompt file to prepend before the OCR text (default: {CONFIG.settings.prompt_file}).",
+    )
+    parser.add_argument(
+        "--type",
+        help=(
+            "Type of document for OCR (e.g., 'gasoline-price'). "
+            "Automatically selects the corresponding prompt file and enables ChatGPT processing."
+        ),
+    )
+    parser.add_argument(
+        "--chatgpt-timeout",
+        type=int,
+        default=CONFIG.settings.chatgpt_response_timeout_ms,
+        help=(
+            f"Max ms to wait for a ChatGPT reply "
+            f"(default: {CONFIG.settings.chatgpt_response_timeout_ms})."
+        ),
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
+    return parser
+
+
+def collect_image_paths(args: argparse.Namespace) -> list[Path]:
+    paths: list[Path] = [Path(p) for p in args.images]
+
+    if args.glob_pattern:
+        matched = sorted(glob.glob(args.glob_pattern))
+        if not matched:
+            logger.warning("Glob pattern matched no files: %s", args.glob_pattern)
+        paths.extend(Path(p) for p in matched)
+
+    seen: set[Path] = set()
+    unique_paths = []
+    for p in paths:
+        if p not in seen:
+            seen.add(p)
+            unique_paths.append(p)
+
+    for missing in (p for p in unique_paths if not p.exists()):
+        logger.error("File not found, skipping: %s", missing)
+
+    return [p for p in unique_paths if p.exists()]
+
+
+def load_prompt(prompt_file: str) -> str:
+    path = Path(prompt_file)
+    if not path.exists():
+        raise AkharaOCRError(
+            f"Prompt file not found: {path}. Pass --prompt-file to point at the right path."
+        )
+    return path.read_text(encoding="utf-8")
+
+
+async def run(args: argparse.Namespace) -> int:
+    image_paths = collect_image_paths(args)
+    if not image_paths:
+        logger.error("No valid image paths given. Pass images as arguments or use --glob.")
+        return 1
+
+    TYPE_PROMPT_MAP = {
+        "gasoline-price": "prompts/gasoline-accouncement-chatgpt-prompt.md",
+    }
+
+    if args.type:
+        if args.type not in TYPE_PROMPT_MAP:
+            logger.error(
+                "Unknown type: %s. Available types: %s",
+                args.type,
+                ", ".join(TYPE_PROMPT_MAP.keys()),
+            )
+            return 1
+        args.to_chatgpt = True
+        args.prompt_file = TYPE_PROMPT_MAP[args.type]
+
+    prompt_text = None
+    if args.to_chatgpt:
+        try:
+            prompt_text = load_prompt(args.prompt_file)
+        except AkharaOCRError as e:
+            logger.error(str(e))
+            return 1
+
+    output_dir = None
+    if not args.no_save:
+        output_dir = Path(args.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    exit_code = 0
+
+    async with AkharaOCRClient(
+        headless=not args.headed,
+        ocr_timeout_ms=args.timeout,
+        slow_mo_ms=args.slow_mo,
+        navigation_timeout_ms=args.nav_timeout,
+    ) as ocr_client:
+        # Don't open the ChatGPT tab until the first OCR result is actually
+        # in hand - starting it eagerly meant it sat open (and, worse,
+        # could start being interacted with) before OCR had even run.
+        chatgpt_client: ChatGPTClient | None = None
+
+        try:
+            for i, path in enumerate(image_paths, start=1):
+                logger.info("[%d/%d] Processing %s", i, len(image_paths), path.name)
+                try:
+                    ocr_text = await ocr_client.scan_image(path)
+                except AkharaOCRError as e:
+                    logger.error("OCR failed on %s: %s", path.name, e)
+                    exit_code = 1
+                    continue
+
+                if output_dir is not None:
+                    ocr_file = output_dir / (path.stem + ".txt")
+                    ocr_file.write_text(ocr_text, encoding="utf-8")
+                    logger.info("Saved OCR result -> %s", ocr_file)
+
+                if not args.to_chatgpt:
+                    print(f"\n===== {path.name} =====")
+                    print(ocr_text)
+                    continue
+
+                if chatgpt_client is None:
+                    chatgpt_client = ChatGPTClient(
+                        headless=not args.headed,
+                        response_timeout_ms=args.chatgpt_timeout,
+                        slow_mo_ms=args.slow_mo,
+                    )
+                    await chatgpt_client.start()
+                try:
+                    result = await chatgpt_client.ask(prompt_text, ocr_text)
+                except ChatGPTError as e:
+                    logger.error("ChatGPT step failed on %s: %s", path.name, e)
+                    exit_code = 1
+                    continue
+
+                markdown_text = result["markdown"]
+                json_text = result["json"]
+
+                # Validate the JSON block before saving it - if the model's
+                # copy came back malformed, better to surface that now with
+                # a clear error than silently write broken JSON to disk.
+                try:
+                    json.loads(json_text)
+                except json.JSONDecodeError as e:
+                    logger.error(
+                        "ChatGPT's JSON block for %s did not parse (%s) - saving it "
+                        "anyway for inspection, but check it by hand.",
+                        path.name,
+                        e,
+                    )
+                    exit_code = 1
+
+                print(f"\n===== {path.name} =====")
+                print(markdown_text)
+                print(json_text)
+
+                if output_dir is not None:
+                    md_file = output_dir / (path.stem + ".md")
+                    md_file.write_text(markdown_text, encoding="utf-8")
+                    logger.info("Saved markdown -> %s", md_file)
+
+                    json_file = output_dir / (path.stem + ".json")
+                    json_file.write_text(json_text, encoding="utf-8")
+                    logger.info("Saved json -> %s", json_file)
+        finally:
+            if chatgpt_client is not None:
+                await chatgpt_client.close()
+
+    return exit_code
+
+
+def main() -> None:
+    parser = build_arg_parser()
+    args = parser.parse_args()
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+    sys.exit(asyncio.run(run(args)))
+
+
+if __name__ == "__main__":
+    main()
+</file>
+
+<file path="src/akhara_ocr/config.py">
+"""
+Central configuration for the Akhara OCR automation.
+
+All selectors, labels, document types, and paths are loaded from
+`config.yaml` at the project root. Edit that file to change site selectors,
+add document types, or adjust paths — no Python changes needed.
+
+Runtime performance knobs (timeouts, headless mode, etc.) are still
+overridable via environment variables; see `.env.example`.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+# ---------------------------------------------------------------------------
+# Project root (two levels up from this file: src/akhara_ocr/ -> root)
+# ---------------------------------------------------------------------------
+_ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+
+
+def _load_yaml_config() -> dict[str, Any]:
+    """Load config.yaml from the project root. Returns an empty dict on failure."""
+    cfg_path = _ROOT_DIR / "config.yaml"
+    if not cfg_path.exists():
+        return {}
+    with cfg_path.open(encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+_YAML = _load_yaml_config()
+
+
+# ---------------------------------------------------------------------------
+# Document types loaded from config.yaml
+# ---------------------------------------------------------------------------
+
+class DocumentTypeConfig:
+    """Typed view of a single document_types entry from config.yaml."""
+
+    def __init__(self, key: str, data: dict[str, Any]) -> None:
+        self.key = key
+        self.label: str = data.get("label", key)
+        self.prompt: str = data.get("prompt", "")
+        self.output_subdir: str = data.get("output_subdir", key)
+        self.photo_subdir: str = data.get("photo_subdir", key)
+        # Per-type timeout overrides (fall back to global timeouts via Settings)
+        self.timeouts: dict[str, int] = data.get("timeouts", {})
+
+
+def _load_document_types() -> dict[str, DocumentTypeConfig]:
+    raw = _YAML.get("document_types", {})
+    return {k: DocumentTypeConfig(k, v) for k, v in raw.items()}
+
+
+DOCUMENT_TYPES: dict[str, DocumentTypeConfig] = _load_document_types()
+
+# Convenience: a simple {key: prompt_path} map, compatible with existing code
+TYPE_PROMPT_MAP: dict[str, str] = {k: v.prompt for k, v in DOCUMENT_TYPES.items()}
+
+
+# ---------------------------------------------------------------------------
+# Path config from config.yaml (with fallback defaults)
+# ---------------------------------------------------------------------------
+
+class PathConfig:
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.ocr_results: str = data.get("ocr_results", "ocr_results")
+        self.photos: str = data.get("photos", "photo")
+        self.logs: str = data.get("logs", "logs")
+        self.prompts: str = data.get("prompts", "prompts")
+
+
+PATHS = PathConfig(_YAML.get("paths", {}))
+
+
+# ---------------------------------------------------------------------------
+# Akhara site labels - loaded from config.yaml `akhara:` section
+# ---------------------------------------------------------------------------
+_AK = _YAML.get("akhara", {})
+
+
+@dataclass(frozen=True)
+class Labels:
+    BASE_URL: str = _AK.get("base_url", "https://akhara.online/")
+
+    # Landing / login page
+    CONTINUE_AS_GUEST: str = _AK.get("continue_as_guest", "បន្តប្រើប្រាស់ជាភ្ញៀវ")
+
+    # Bottom nav bar
+    NAV_OCR_TAB: str = _AK.get("nav_ocr_tab", "OCR")
+
+    # OCR page
+    START_SCAN_BUTTON: str = _AK.get("start_scan_button", "ចាប់ផ្ដើមស្កេន OCR")
+
+    # Modal: choose source
+    SOURCE_DOCUMENT: str = _AK.get("source_document", "ស្រង់ឯកសារ")
+    SOURCE_IMAGE: str = _AK.get("source_image", "រូបភាព")
+    SOURCE_CAMERA: str = _AK.get("source_camera", "ថតរូប")
+    MODAL_CANCEL: str = _AK.get("modal_cancel", "បោះបង់")
+
+    # Post-scan actions
+    RESCAN_BUTTON: str = _AK.get("rescan_button", "ចាប់ផ្ដើម OCR ថ្មី")
+    COPY_BUTTON: str = _AK.get("copy_button", "ចម្លង")
+    PROOFREAD_BUTTON: str = _AK.get("proofread_button", "ពិនិត្យអក្ខរាវិរុទ្ធ")
+
+    # Generic
+    TEXTAREA: str = _AK.get("textarea", "textarea")
+
+
+# ---------------------------------------------------------------------------
+# ChatGPT selectors - loaded from config.yaml `chatgpt:` section
+# ---------------------------------------------------------------------------
+_CGP = _YAML.get("chatgpt", {})
+
+
+@dataclass(frozen=True)
+class ChatGPTLabels:
+    BASE_URL: str = _CGP.get("base_url", "https://chatgpt.com/")
+
+    # Text of the "Stay logged out" interstitial link (if shown)
+    STAY_LOGGED_OUT_TEXT: str = _CGP.get("stay_logged_out_text", "Stay logged out")
+
+    # Prompt input box
+    PROMPT_TEXTBOX: str = _CGP.get("prompt_textbox", "#prompt-textarea")
+
+    # Send and stop buttons
+    SEND_BUTTON: str = _CGP.get(
+        "send_button",
+        "button[data-testid='send-button'], button[data-composer-submit], button[aria-label='Send message']",
+    )
+    STOP_BUTTON: str = _CGP.get(
+        "stop_button",
+        "button[data-testid='stop-button'], button[aria-label='Stop generating']",
+    )
+
+    # Assistant message container
+    ASSISTANT_MESSAGE: str = _CGP.get("assistant_message", "[data-message-author-role='assistant']")
+
+    # Copy button inside each fenced code block
+    CODE_BLOCK_COPY_BUTTON: str = _CGP.get("code_block_copy_button", "button[aria-label='Copy']")
+
+    # Turn-level copy button (fallback)
+    COPY_RESPONSE_BUTTON: str = _CGP.get(
+        "copy_response_button", "button[data-testid='copy-turn-action-button']"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Runtime settings (env-var overridable)
+# ---------------------------------------------------------------------------
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+_TIMEOUTS = _YAML.get("timeouts", {})
+
+@dataclass(frozen=True)
+class Settings:
+    """
+    Runtime settings, overridable via environment variables so behavior can
+    change per-environment (CI, local debugging, production) without editing
+    code. Load a `.env` file yourself (e.g. with `python-dotenv`) before
+    importing this module if you want file-based overrides.
+    """
+
+    headless: bool = _env_bool("AKHARA_HEADLESS", True)
+    default_timeout_ms: int = _env_int("AKHARA_DEFAULT_TIMEOUT_MS", _TIMEOUTS.get("default", 15_000))
+    navigation_timeout_ms: int = _env_int("AKHARA_NAVIGATION_TIMEOUT_MS", _TIMEOUTS.get("navigation", 30_000))
+    ocr_timeout_ms: int = _env_int("AKHARA_OCR_TIMEOUT_MS", _TIMEOUTS.get("ocr", 90_000))
+    slow_mo_ms: int = _env_int("AKHARA_SLOW_MO_MS", 0)
+    modal_settle_ms: int = _env_int("AKHARA_MODAL_SETTLE_MS", _TIMEOUTS.get("modal_settle", 400))
+    post_select_wait_ms: int = _env_int("AKHARA_POST_SELECT_WAIT_MS", _TIMEOUTS.get("post_select_wait", 15_000))
+    output_dir: str = os.getenv("AKHARA_OUTPUT_DIR", "ocr_results")
+
+    prompt_file: str = os.getenv("CHATGPT_PROMPT_FILE", "prompts/prompt-chatgpt.md")
+    chatgpt_response_timeout_ms: int = _env_int("CHATGPT_RESPONSE_TIMEOUT_MS", _TIMEOUTS.get("chatgpt_response", 120_000))
+    chatgpt_navigation_timeout_ms: int = _env_int("CHATGPT_NAVIGATION_TIMEOUT_MS", _TIMEOUTS.get("chatgpt_navigation", 30_000))
+
+
+# ---------------------------------------------------------------------------
+# Single unified CONFIG object
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Config:
+    """Single source of truth configuration for the automation."""
+    chatgpt: ChatGPTLabels = field(default_factory=ChatGPTLabels)
+    akhara: Labels = field(default_factory=Labels)
+    settings: Settings = field(default_factory=Settings)
+
+
+CONFIG = Config()
+</file>
+
+</files>

@@ -31,8 +31,9 @@ akhara-ocr-automation/
 ```
 
 **Why this layout:**
+
 - **`src/` layout** — keeps the installed package separate from the repo
-  root, so tests run against the *installed* package, catching packaging
+  root, so tests run against the _installed_ package, catching packaging
   bugs (missing files, broken imports) that a flat layout hides.
 - **`config.py` isolated** — every Khmer button label and every timeout
   lives here. If the site's copy changes, this is the only file to touch.
@@ -51,6 +52,9 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
 make install-dev                 # editable install + dev tools + browser binary
 # (equivalent to: pip install -e ".[dev]" && playwright install chromium)
+
+# Optional: To use the Gradio Web UI, install the UI dependencies:
+python3 -m pip install -e ".[ui]"
 ```
 
 Copy `.env.example` to `.env` if you want to override any default timeout
@@ -64,11 +68,22 @@ or run mode without touching code.
 akhara-ocr photo.jpg
 akhara-ocr photo1.jpg photo2.png
 akhara-ocr --glob "photos/*.jpg" --output-dir results/
+akhara-ocr photo.jpg --type gasoline-price       # process with specific prompt template
 akhara-ocr photo.jpg --headed --slow-mo 250 -v   # debug: watch it click through
 akhara-ocr photo.jpg --no-save                   # print only
 ```
 
 Run `akhara-ocr --help` for the full option list.
+
+### Web UI (Gradio)
+
+If you installed the `[ui]` dependencies, you can launch a local, interactive web interface to scan documents and view the structured results:
+
+```bash
+akhara-ocr-ui
+```
+
+This will start a local web server (usually at `http://127.0.0.1:7860`). Open it in your browser to upload an image and process it.
 
 ### As a library
 
@@ -109,9 +124,85 @@ every push and PR.
 
 ## Troubleshooting
 
-| Symptom | Fix |
-|---|---|
-| `Executable doesn't exist` on launch | Run `playwright install chromium` |
-| Times out at "continue as guest" | Site copy changed — update `LABELS.CONTINUE_AS_GUEST` in `config.py` |
-| Times out waiting for OCR result | Raise `--timeout`; check with `--headed` that the image actually uploaded |
-| File chooser never opens | The image-source option in the modal may have moved — inspect with `--headed --slow-mo 300` |
+| Symptom                              | Fix                                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `Executable doesn't exist` on launch | Run `playwright install chromium`                                                           |
+| Times out at "continue as guest"     | Site copy changed — update `LABELS.CONTINUE_AS_GUEST` in `config.py`                        |
+| Times out waiting for OCR result     | Raise `--timeout`; check with `--headed` that the image actually uploaded                   |
+| File chooser never opens             | The image-source option in the modal may have moved — inspect with `--headed --slow-mo 300` |
+
+---
+
+## API Service
+
+The project also ships a FastAPI subscription API that wraps the same browser
+pipeline: `POST /v1/scan` accepts an image upload and returns the OCR text plus
+the ChatGPT-converted Markdown and JSON blocks.
+
+### Architecture
+
+- **One shared browser pair** (`src/api/worker.py`) — a single `AkharaOCRClient` +
+  `ChatGPTClient` serving all customers, one job at a time via a bounded FIFO queue.
+- **Sync endpoint** — the HTTP request blocks until processing finishes (or times out
+  with `504`). Queue full → `503`. Quota exceeded → `429`.
+- **API keys** — `sk_live_...` prefix, SHA-256 hashed at rest. Plaintext shown once
+  at creation time, never stored.
+- **Plan tiers** — `free` (10/mo), `starter` (100/mo), `pro` (1000/mo). Managed via
+  `admin_cli.py` until Stripe lands.
+- **PostgreSQL** — three tables (`customers`, `api_keys`, `usage_records`) managed
+  with Alembic.
+
+### Quickstart (Docker Compose)
+
+```bash
+# 1. Start Postgres + API
+docker compose up --build
+
+# 2. Run migrations (first time only)
+docker compose exec api alembic upgrade head
+
+# 3. Create a customer and API key
+docker compose exec api python -m api.admin_cli create-customer alice@example.com --plan starter
+docker compose exec api python -m api.admin_cli create-key <customer_id_from_above> --label "alice's key"
+# ↑ plaintext key is printed once – save it now
+
+# 4. Scan an image
+curl -X POST http://localhost:8000/v1/scan \
+  -H "X-API-Key: sk_live_..." \
+  -F "file=@photo.jpg" \
+  -F "type=gasoline-price"  # optional, maps to specific prompt
+```
+
+Response:
+
+```json
+{
+  "ocr_text": "...",
+  "markdown": "...",
+  "json": "..."
+}
+```
+
+`GET /health` returns `{"status": "ok", "queue_depth": N}`.
+
+### Local development (without Docker)
+
+```bash
+pip install -e ".[api]"
+# start postgres separately, then:
+DATABASE_URL=postgresql+asyncpg://akhara:akhara@localhost:5432/akhara_ocr \
+  alembic upgrade head
+uvicorn api.main:app --host 0.0.0.0 --port 8000
+```
+
+### Admin CLI reference
+
+```bash
+python -m api.admin_cli create-customer <email> [--plan free|starter|pro]
+python -m api.admin_cli create-key <customer_id> [--label "..."]
+python -m api.admin_cli list-customers
+```
+
+> **⚠️ Known limitation**: the service depends on browser automation against
+> akhara.online and chatgpt.com, neither of which offers an official API.
+> UI changes on either site can break the service without notice. Monitor it.

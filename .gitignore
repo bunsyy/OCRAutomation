@@ -9,3 +9,12 @@ ocr_results/
 .DS_Store
 .pytest_cache/
 .ruff_cache/
+logs/
+photo/
+test-results/
+playwright-report/
+
+# Junk / one-off files that should never be committed
+repomix-output.xml
+*.patch
+task.md
